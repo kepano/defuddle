@@ -22,6 +22,11 @@ function getHrefFragment(anchor: any): string {
 	return href.split('#').pop()?.toLowerCase() || '';
 }
 
+// The checkbox between a CSS sidenote's label and its content
+function isSidenoteToggle(el: any): boolean {
+	return el?.tagName === 'INPUT' && (el.classList?.contains('footref-toggle') || el.classList?.contains('margin-toggle'));
+}
+
 type FootnoteData = { content: any; originalId: string; refs: string[] };
 type FootnoteCollection = Record<number, FootnoteData>;
 
@@ -1023,14 +1028,15 @@ class FootnoteHandler {
 		const containers = element.querySelectorAll('span.footnote-container, span.sidenote-container, span.inline-footnote');
 
 		if (containers.length === 0) {
-			// Org Mode CSS sidenotes: label.footref + input.footref-toggle + span.sidenote
-			const footrefs = element.querySelectorAll('label.footref');
+			// CSS sidenotes: a label, a toggle input, then span.sidenote.
+			// Org Mode: label.footref + input.footref-toggle; Tufte CSS: label.sidenote-number + input.margin-toggle
+			const footrefs = element.querySelectorAll('label.footref, label.sidenote-number');
 			if (footrefs.length > 0) {
 				let footnoteCount = 1;
 				footrefs.forEach((label: any) => {
 					// Find the sidenote that follows this label (possibly with input in between)
 					let sibling = label.nextElementSibling;
-					if (sibling?.tagName === 'INPUT' && sibling.classList?.contains('footref-toggle')) {
+					if (isSidenoteToggle(sibling)) {
 						sibling = sibling.nextElementSibling;
 					}
 					if (!sibling || sibling.tagName !== 'SPAN' || !sibling.classList?.contains('sidenote')) return;
@@ -1051,7 +1057,7 @@ class FootnoteHandler {
 					// Replace label + input + sidenote with a footnote reference
 					const ref = this.createFootnoteReference(String(footnoteCount), `fnref:${footnoteCount}`);
 					const inputEl = label.nextElementSibling;
-					if (inputEl?.tagName === 'INPUT' && inputEl.classList?.contains('footref-toggle')) {
+					if (isSidenoteToggle(inputEl)) {
 						inputEl.remove();
 					}
 					sibling.remove();
