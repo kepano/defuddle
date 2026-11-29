@@ -305,6 +305,15 @@ describe('Markdown conversion', () => {
 			expect(markdown).toContain('- A\n\t- B1\n\t- B2\n\t- B3');
 		});
 
+		test('should preserve blank line before nested ordered list starting after 1 (#514)', () => {
+			const markdown = createMarkdownContent(
+				'<article><ol><li><p>Intro.</p><ol start="3"><li>Third.</li><li>Fourth.</li></ol></li><li><p>Next.</p></li></ol></article>',
+				'https://example.com'
+			);
+
+			expect(markdown).toContain('1. Intro.\n\n\t3. Third.\n\t4. Fourth.\n2. Next.');
+		});
+
 		test('should indent by exactly one tab per level of nesting', () => {
 			const markdown = createMarkdownContent(
 				'<article><ul>' +

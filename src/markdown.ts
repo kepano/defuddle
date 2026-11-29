@@ -63,7 +63,9 @@ function getLeadingCheckbox(li: GenericElement): GenericElement | null {
 
 
 // Inline math opens with $ before a non-space and closes with $ after one, not before a digit, so `$10<br>Children $5` isn't math.
-const LIST_MARKER_RE = /^\s*(?:[-*+]|\d+[.)])\s/;
+// In CommonMark only bullet markers and ordered lists starting at 1 can
+// interrupt a paragraph without a preceding blank line.
+const INTERRUPTING_LIST_MARKER_RE = /^\s*(?:[-*+]|0*1[.)])\s/;
 const CELL_ONE_LINE_RE = /```[\s\S]*?```|\$\$[\s\S]*?\$\$|\$(?=\S)(?:[^$]*?\S)?\$(?!\d)/g;
 const WIDTH_DESCRIPTOR_RE = /^(\d+)w,?$/;
 const DENSITY_DESCRIPTOR_RE = /^\d+(?:\.\d+)?x,?$/;
@@ -454,7 +456,7 @@ export function createMarkdownContent(content: string, url: string) {
 				.map((line, i) => {
 					if (line.length > 0 || inFence[i]) return i === 0 ? line : '\t' + line;
 					const next = lines.slice(i + 1).find(l => l.length > 0);
-					const separatesBlocks = lines[i - 1] && next && !LIST_MARKER_RE.test(next);
+					const separatesBlocks = lines[i - 1] && next && !INTERRUPTING_LIST_MARKER_RE.test(next);
 					return separatesBlocks ? '' : null;
 				})
 				.filter((line): line is string => line !== null)
