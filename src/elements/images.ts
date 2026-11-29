@@ -542,19 +542,44 @@ function findCaption(element: Element): Element | null {
  * Extract unique caption content to avoid duplication
  */
 function extractUniqueCaptionContent(caption: Element): string {
+	// Only treat a caption as duplicated when its non-whitespace direct children
+	// are all elements and two or more share the same text (e.g. duplicate
+	// caption containers), not when prose repeats a name or phrase.
+	const directNodes = Array.from(caption.childNodes);
+	const hasDirectText = directNodes.some(
+		node => isTextNode(node) && (node.textContent?.trim() || '').length > 0
+	);
+	let hasDuplicateContainer = false;
+	if (!hasDirectText) {
+		const seenContainerTexts = new Set<string>();
+		for (const node of directNodes) {
+			if (!isElement(node)) continue;
+			const text = node.textContent?.trim() || '';
+			if (text.length >= MIN_REPEATED_CAPTION_TEXT) {
+				if (seenContainerTexts.has(text)) {
+					hasDuplicateContainer = true;
+					break;
+				}
+				seenContainerTexts.add(text);
+			}
+		}
+	}
+
+	// Keep the caption's markup (links, emphasis, citations) unless it has
+	// duplicate containers or holds images, which the text-only version leaves out.
+	if (!hasDuplicateContainer && !caption.querySelector('img, picture, video, figure')) {
+		return serializeHTML(caption).trim();
+	}
+
 	// Get all text nodes and elements with text content
 	const textNodes: string[] = [];
 	const processedTexts = new Set<string>();
-	let repeatsText = false;
 	
 	// Helper function to process a node
 	const processNode = (node: Node) => {
 		if (isTextNode(node)) {
 			const text = node.textContent?.trim() || '';
-			// Separators like ", " repeat in ordinary captions; only longer text counts as a copy.
-			if (processedTexts.has(text)) {
-				repeatsText = true;
-			} else if (text) {
+			if (text && !processedTexts.has(text)) {
 				textNodes.push(text);
 				if (text.length >= MIN_REPEATED_CAPTION_TEXT) processedTexts.add(text);
 			}
@@ -571,12 +596,6 @@ function extractUniqueCaptionContent(caption: Element): string {
 	const childNodes = caption.childNodes;
 	for (let i = 0; i < childNodes.length; i++) {
 		processNode(childNodes[i]);
-	}
-	
-	// Keep the caption's markup (links, emphasis, citations) unless it repeats
-	// text or holds images, which the text-only version leaves out.
-	if (!repeatsText && !caption.querySelector('img, picture, video, figure')) {
-		return serializeHTML(caption).trim();
 	}
 
 	// If we found unique text nodes, use them

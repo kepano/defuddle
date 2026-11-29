@@ -293,6 +293,14 @@ describe('Markdown conversion', () => {
 			expect(markdown).toContain('\\end{align*}');
 			expect(markdown).not.toContain('\\begin{aligned}');
 		});
+		test('should preserve repeated text, links, and formatting in figure captions (#514)', () => {
+			const markdown = createMarkdownContent(
+				'<article><figure><img src="https://example.com/painting.jpg" alt="Painting"><figcaption><a href="https://example.com/leonardo">Leonardo da Vinci</a>, <i>Mona Lisa</i>, a copy after <a href="https://example.com/leonardo">Leonardo da Vinci</a> by a pupil.</figcaption></figure></article>',
+				'https://example.com'
+			);
+
+			expect(markdown).toContain('[Leonardo da Vinci](https://example.com/leonardo), *Mona Lisa*, a copy after [Leonardo da Vinci](https://example.com/leonardo) by a pupil.');
+		});
 	});
 
 	describe('nested lists', () => {
