@@ -3,8 +3,8 @@ import { getClassName } from '../utils/dom';
 import { isBase64Placeholder } from '../elements/images';
 import { LOOKS_LIKE_LATEX_RE } from '../elements/math.base';
 
-const STYLE_WIDTH_PATTERN = /width\s*:\s*(\d+)/;
-const STYLE_HEIGHT_PATTERN = /height\s*:\s*(\d+)/;
+const STYLE_WIDTH_PATTERN = /(?:^|;)\s*width\s*:\s*(\d+)/i;
+const STYLE_HEIGHT_PATTERN = /(?:^|;)\s*height\s*:\s*(\d+)/i;
 // Matches width hints in CDN image URLs: ?w=48, &width=48, /w:48/, /width:48/
 const URL_WIDTH_PATTERN = /(?:width[=:/]|[/,?&]w[_:=])(\d+)/;
 
