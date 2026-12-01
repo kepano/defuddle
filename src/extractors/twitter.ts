@@ -1,6 +1,6 @@
 import { BaseExtractor, ExtractorOptions } from './_base';
 import { ExtractorResult } from '../types/extractors';
-import { parseHTML, serializeHTML, escapeHtml } from '../utils/dom';
+import { parseHTML, serializeHTML, escapeHtml, isDangerousUrl } from '../utils/dom';
 import { buildCommentTree, buildContentHtml, buildQuotedPost, type CommentData } from '../utils/comments';
 
 export class TwitterExtractor extends BaseExtractor {
@@ -275,10 +275,18 @@ export class TwitterExtractor extends BaseExtractor {
 		const tempDiv = this.document.createElement('div');
 		tempDiv.appendChild(parseHTML(this.document, text));
 
-		// Convert links to plain text with @ handles
+		// X shortens URL labels for display. Keep their destinations, but leave mentions and tags as text.
 		tempDiv.querySelectorAll('a').forEach(link => {
-			const handle = link.textContent?.trim() || '';
-			link.replaceWith(handle);
+			const label = link.textContent?.trim() || '';
+			const href = link.getAttribute('href');
+			if (!href || !label || /^[@#$]/.test(label) || isDangerousUrl(href)) {
+				link.replaceWith(label);
+				return;
+			}
+			const anchor = this.document.createElement('a');
+			anchor.setAttribute('href', href);
+			anchor.textContent = label;
+			link.replaceWith(anchor);
 		});
 
 		// Remove unnecessary spans and divs but keep their content
