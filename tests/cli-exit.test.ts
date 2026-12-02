@@ -22,6 +22,7 @@ describe('CLI graceful failure', () => {
 		{ status: 503, headers: { 'Content-Type': 'text/html' }, error: 'Failed to fetch: 503' },
 		{ status: 200, headers: { 'Content-Type': 'text/event-stream' }, error: 'Not an HTML page' },
 		{ status: 200, headers: { 'Content-Type': 'text/html', 'Content-Length': '6291456' }, error: 'Page too large' },
+		{ status: 502, headers: { 'Content-Type': 'text/html', 'X-Large': 'a'.repeat(20 * 1024) }, error: 'Failed to fetch: 502' },
 	])('exits after rejecting a streaming response: $error', async ({ status, headers, error }) => {
 		const server = createServer((_request, response) => {
 			response.writeHead(status, headers);

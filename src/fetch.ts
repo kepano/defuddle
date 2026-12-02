@@ -3,6 +3,10 @@ import { transformOutsideCodeFences } from './utils/code-fences';
 const MAX_SIZE = 5 * 1024 * 1024; // 5MB
 export const FETCH_TIMEOUT = 10_000; // 10s
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+// Node's fetch rejects responses with more than 16 KB of headers. YouTube sends
+// about 18.5 KB, 13.4 KB of it in one connection-allowlist-report-only header,
+// so the Node transport parses target responses with a larger limit.
+const MAX_HEADER_SIZE = 128 * 1024;
 
 export const DEFAULT_UA = 'Mozilla/5.0 (compatible; Defuddle/1.0; +https://defuddle.md)';
 export const BOT_UA = DEFAULT_UA + ' bot';
@@ -43,7 +47,7 @@ function getProxyUrl(targetUrl: string): URL | null {
 	try { return new URL(raw); } catch { return null; }
 }
 
-function validateAndDecode(contentType: string, contentLength: string | null | undefined, buffer: ArrayBuffer): string {
+function validateHeaders(contentType: string, contentLength: string | null | undefined): void {
 	if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
 		throw new Error(`Not an HTML page (content-type: ${contentType})`);
 	}
@@ -53,25 +57,28 @@ function validateAndDecode(contentType: string, contentLength: string | null | u
 			throw new Error(`Page too large (${Math.round(bytes / 1024 / 1024)}MB, max 5MB)`);
 		}
 	}
+}
+
+function decodeBody(contentType: string, buffer: ArrayBuffer): string {
 	if (buffer.byteLength > MAX_SIZE) {
 		throw new Error(`Page too large (${Math.round(buffer.byteLength / 1024 / 1024)}MB, max 5MB)`);
 	}
 	return decodeHtml(buffer, contentType);
 }
 
-// Raw HTTP(S) GET through a proxy, returning status + headers + body buffer.
-// For HTTPS targets, establishes a CONNECT tunnel then does TLS over the socket.
-// node:http and node:tls are required lazily so this module is safe to import
-// in environments that don't support those APIs (e.g. Cloudflare Workers).
-function proxyGet(
+// Raw HTTP(S) GET through Node's own modules, directly or through a proxy,
+// returning status + headers + body buffer. The buffer is null for a non-2xx
+// status, whose body is never read; a 2xx response must pass validateHeaders.
+// Through a proxy, HTTPS targets get a CONNECT tunnel with TLS over the socket.
+// node:http, node:https and node:tls are required lazily so this module is safe
+// to import in environments that don't support those APIs (e.g. Cloudflare Workers).
+function nodeGet(
 	targetUrl: string,
-	proxy: URL,
+	proxy: URL | null,
 	reqHeaders: Record<string, string>
-): Promise<{ status: number; resHeaders: Record<string, string | string[]>; buffer: Buffer }> {
+): Promise<{ status: number; resHeaders: Record<string, string | string[]>; buffer: Buffer | null }> {
 	// eslint-disable-next-line @typescript-eslint/no-require-imports
 	const http = require('node:http') as typeof import('node:http');
-	// eslint-disable-next-line @typescript-eslint/no-require-imports
-	const tls = require('node:tls') as typeof import('node:tls');
 
 	return new Promise((resolve, reject) => {
 		let settled = false;
@@ -90,13 +97,22 @@ function proxyGet(
 
 		const target = new URL(targetUrl);
 		const isHttps = target.protocol === 'https:';
-		const targetPort = target.port ? Number(target.port) : (isHttps ? 443 : 80);
-		const proxyPort = proxy.port ? Number(proxy.port) : 8080;
-		const proxyAuth = proxy.username
-			? `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64')}`
-			: undefined;
 
 		const collectResponse = (res: import('node:http').IncomingMessage) => {
+			const status = res.statusCode!;
+			const resHeaders = res.headers as Record<string, string | string[]>;
+			// Settle on the headers alone when the body cannot be used, so a
+			// rejected response that keeps streaming cannot hold the request open.
+			if (status < 200 || status >= 300) {
+				res.destroy();
+				return done(null, { status, resHeaders, buffer: null });
+			}
+			try {
+				validateHeaders(res.headers['content-type'] || '', res.headers['content-length']);
+			} catch (err: any) {
+				res.destroy();
+				return done(err);
+			}
 			const chunks: Buffer[] = [];
 			let size = 0;
 			res.on('data', (chunk: Buffer) => {
@@ -104,17 +120,34 @@ function proxyGet(
 				if (size > MAX_SIZE) { res.destroy(); done(new Error(`Page too large (>${MAX_SIZE / 1024 / 1024}MB)`)); }
 				else chunks.push(chunk);
 			});
-			res.on('end', () => done(null, {
-				status: res.statusCode!,
-				resHeaders: res.headers as Record<string, string | string[]>,
-				buffer: Buffer.concat(chunks),
-			}));
+			res.on('end', () => done(null, { status, resHeaders, buffer: Buffer.concat(chunks) }));
 			res.on('error', done);
 		};
 
+		if (!proxy) {
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			const transport = isHttps ? require('node:https') as typeof import('node:https') : http;
+			const req = transport.request(target, {
+				method: 'GET',
+				headers: reqHeaders,
+				maxHeaderSize: MAX_HEADER_SIZE,
+			}, collectResponse);
+			activeRequest = req;
+			req.on('error', done);
+			req.end();
+			return;
+		}
+
+		const targetPort = target.port ? Number(target.port) : (isHttps ? 443 : 80);
+		const proxyPort = proxy.port ? Number(proxy.port) : 8080;
+		const proxyAuth = proxy.username
+			? `Basic ${Buffer.from(`${decodeURIComponent(proxy.username)}:${decodeURIComponent(proxy.password)}`).toString('base64')}`
+			: undefined;
 		const outHeaders: Record<string, string> = { ...reqHeaders, 'Host': target.hostname };
 
 		if (isHttps) {
+			// eslint-disable-next-line @typescript-eslint/no-require-imports
+			const tls = require('node:tls') as typeof import('node:tls');
 			const connectHeaders: Record<string, string> = { 'Host': `${target.hostname}:${targetPort}` };
 			if (proxyAuth) connectHeaders['Proxy-Authorization'] = proxyAuth;
 
@@ -139,6 +172,7 @@ function proxyGet(
 						method: 'GET',
 						path: target.pathname + target.search,
 						headers: outHeaders,
+						maxHeaderSize: MAX_HEADER_SIZE,
 						createConnection: () => tlsSocket as any,
 					} as any, collectResponse);
 					activeRequest = req;
@@ -157,6 +191,7 @@ function proxyGet(
 				method: 'GET',
 				path: targetUrl,
 				headers: outHeaders,
+				maxHeaderSize: MAX_HEADER_SIZE,
 			}, collectResponse);
 			activeRequest = req;
 			req.on('error', done);
@@ -165,27 +200,26 @@ function proxyGet(
 	});
 }
 
-async function fetchPageViaProxy(
+async function fetchPageViaNode(
 	targetUrl: string,
-	proxy: URL,
+	proxy: URL | null,
 	reqHeaders: Record<string, string>,
 	redirectsLeft = 10
 ): Promise<string> {
-	const { status, resHeaders, buffer } = await proxyGet(targetUrl, proxy, reqHeaders);
+	const { status, resHeaders, buffer } = await nodeGet(targetUrl, proxy, reqHeaders);
 
 	const location = resHeaders['location'];
 	if (REDIRECT_STATUSES.has(status) && location && redirectsLeft > 0) {
 		const redirectUrl = new URL(Array.isArray(location) ? location[0] : location, targetUrl).href;
-		return fetchPageViaProxy(redirectUrl, proxy, reqHeaders, redirectsLeft - 1);
+		return fetchPageViaNode(redirectUrl, proxy, reqHeaders, redirectsLeft - 1);
 	}
 
-	if (status < 200 || status >= 300) {
+	if (!buffer) {
 		throw new Error(`Failed to fetch: ${status}`);
 	}
 	const contentType = (resHeaders['content-type'] as string) || '';
-	const contentLength = resHeaders['content-length'] as string | undefined;
 	const ab = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
-	return validateAndDecode(contentType, contentLength, ab);
+	return decodeBody(contentType, ab);
 }
 
 export async function fetchPage(targetUrl: string, userAgent: string, language?: string): Promise<string> {
@@ -199,7 +233,7 @@ export async function fetchPage(targetUrl: string, userAgent: string, language?:
 
 	const proxy = getProxyUrl(targetUrl);
 	if (proxy) {
-		return fetchPageViaProxy(targetUrl, proxy, headers);
+		return fetchPageViaNode(targetUrl, proxy, headers);
 	}
 
 	const controller = new AbortController();
@@ -217,23 +251,17 @@ export async function fetchPage(targetUrl: string, userAgent: string, language?:
 		}
 
 		const contentType = response.headers.get('content-type') || '';
-		if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
-			throw new Error(`Not an HTML page (content-type: ${contentType})`);
-		}
-		const contentLength = response.headers.get('content-length');
 		// check content-length before downloading to avoid fetching oversized responses
-		if (contentLength) {
-			const bytes = parseInt(contentLength);
-			if (bytes > MAX_SIZE) {
-				throw new Error(`Page too large (${Math.round(bytes / 1024 / 1024)}MB, max 5MB)`);
-			}
-		}
+		validateHeaders(contentType, response.headers.get('content-length'));
 		const buffer = await response.arrayBuffer();
-		return validateAndDecode(contentType, null, buffer);
+		return decodeBody(contentType, buffer);
 	} catch (err: any) {
 		// Rejected responses may still be streaming. Close them before returning
 		// the error so they cannot keep the CLI alive after its timeout is cleared.
 		controller.abort();
+		if (err.cause?.code === 'UND_ERR_HEADERS_OVERFLOW') {
+			return fetchPageViaNode(targetUrl, null, headers);
+		}
 		if (err.name === 'AbortError') {
 			throw new Error(`Timed out fetching page after ${FETCH_TIMEOUT / 1000}s`);
 		}
