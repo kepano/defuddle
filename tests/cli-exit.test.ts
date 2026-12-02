@@ -17,6 +17,29 @@ const cliScript = `
 	require('./src/cli.ts').createProgram().parseAsync(process.argv);
 `;
 
+async function runCli(url: string) {
+	const child = spawn(process.execPath, ['-e', cliScript, 'defuddle', 'parse', url], {
+		cwd: join(__dirname, '..'),
+		env: { ...process.env, NO_PROXY: '*', no_proxy: '*', FORCE_COLOR: '0' },
+		stdio: ['ignore', 'pipe', 'pipe'],
+	});
+	let stdout = '';
+	let stderr = '';
+	child.stdout.on('data', chunk => stdout += chunk);
+	child.stderr.on('data', chunk => stderr += chunk);
+	const timeout = setTimeout(() => child.kill('SIGKILL'), 5000);
+	try {
+		const exit = await new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
+			child.once('error', reject);
+			child.once('close', (code, signal) => resolve({ code, signal }));
+		});
+		return { exit, stdout, stderr };
+	} finally {
+		clearTimeout(timeout);
+		child.kill();
+	}
+}
+
 describe('CLI graceful failure', () => {
 	test.each([
 		{ status: 503, headers: { 'Content-Type': 'text/html' }, error: 'Failed to fetch: 503' },
@@ -35,31 +58,30 @@ describe('CLI graceful failure', () => {
 		});
 
 		const address = server.address() as { port: number };
-		const child = spawn(process.execPath, ['-e', cliScript, 'defuddle', 'parse', `http://127.0.0.1:${address.port}/`], {
-			cwd: join(__dirname, '..'),
-			env: { ...process.env, NO_PROXY: '*', no_proxy: '*', FORCE_COLOR: '0' },
-			stdio: ['ignore', 'pipe', 'pipe'],
-		});
-		let stdout = '';
-		let stderr = '';
-		child.stdout.on('data', chunk => stdout += chunk);
-		child.stderr.on('data', chunk => stderr += chunk);
-		const timeout = setTimeout(() => child.kill('SIGKILL'), 5000);
-
 		try {
-			const result = await new Promise<{ code: number | null; signal: string | null }>((resolve, reject) => {
-				child.once('error', reject);
-				child.once('close', (code, signal) => resolve({ code, signal }));
-			});
-			expect(stderr).toContain(error);
-			expect(result).toEqual({ code: 1, signal: null });
+			const result = await runCli(`http://127.0.0.1:${address.port}/`);
+			expect(result.stderr).toContain(error);
+			expect(result.exit).toEqual({ code: 1, signal: null });
 			// A forced process.exit() would skip beforeExit and pending cleanup.
-			expect(stdout).toContain('CLI cleanup complete');
+			expect(result.stdout).toContain('CLI cleanup complete');
 		} finally {
-			clearTimeout(timeout);
-			child.kill();
 			server.closeAllConnections();
 			await new Promise<void>(resolve => server.close(() => resolve()));
 		}
+	});
+
+	test('prints the cause code of a failed fetch', async () => {
+		// Find a free port, then close it so the connection is refused.
+		const server = createServer();
+		await new Promise<void>((resolve, reject) => {
+			server.once('error', reject);
+			server.listen(0, '127.0.0.1', resolve);
+		});
+		const { port } = server.address() as { port: number };
+		await new Promise<void>(resolve => server.close(() => resolve()));
+
+		const result = await runCli(`http://127.0.0.1:${port}/`);
+		expect(result.stderr).toContain('Error: fetch failed (ECONNREFUSED)');
+		expect(result.exit).toEqual({ code: 1, signal: null });
 	});
 });

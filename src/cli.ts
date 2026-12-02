@@ -187,7 +187,11 @@ export function createProgram(): Command {
 					console.log(output);
 				}
 			} catch (error) {
-				console.error(ansi.red('Error:'), error instanceof Error ? error.message : 'Unknown error occurred');
+				let message = error instanceof Error ? error.message : 'Unknown error occurred';
+				// Node's fetch hides why it failed (ECONNREFUSED, ENOTFOUND, ...) in the cause.
+				const code = (error as { cause?: { code?: unknown } } | undefined)?.cause?.code;
+				if (typeof code === 'string') message += ` (${code})`;
+				console.error(ansi.red('Error:'), message);
 				process.exitCode = 1;
 			}
 		});
