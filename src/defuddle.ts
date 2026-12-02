@@ -1356,6 +1356,12 @@ export class Defuddle {
 					// Multiple articles/cards inside the parent — it's a listing page
 					continue;
 				}
+				// A child that sits among paragraphs holding more words than it
+				// does is something the article embeds, such as a quoted post
+				// card, not the article.
+				if (this.surroundingParagraphWords(best.element, child.element) > childWords) {
+					continue;
+				}
 				best = child;
 			}
 		}
@@ -1364,6 +1370,26 @@ export class Defuddle {
 		}
 
 		return top.element;
+	}
+
+	/**
+	 * The words in the paragraphs beside `element`, or beside one of its
+	 * ancestors up to `container`, at the level where they hold the most.
+	 */
+	private surroundingParagraphWords(container: Element, element: Element): number {
+		let most = 0;
+		let branch = element;
+		while (branch !== container && branch.parentElement) {
+			let words = 0;
+			for (const sibling of Array.from(branch.parentElement.children)) {
+				if (sibling !== branch && sibling.tagName.toLowerCase() === 'p') {
+					words += countWords(sibling.textContent || '');
+				}
+			}
+			if (words > most) most = words;
+			branch = branch.parentElement;
+		}
+		return most;
 	}
 
 	private findTableBasedContent(doc: Document): Element | null {
