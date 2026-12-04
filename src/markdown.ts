@@ -575,6 +575,18 @@ export function createMarkdownContent(content: string, url: string) {
 		}
 	});
 
+	// Bold and italic markers next to a line break or across a blank line, as
+	// around a table, don't parse and would be left as literal text
+	turndownService.addRule('emphasis', {
+		filter: ['b', 'strong', 'i', 'em'],
+		replacement: (content, node, options) => {
+			if (!content.trim()) return '';
+			if (/^\s|\s$|\n\n/.test(content)) return content;
+			const delimiter = /^(B|STRONG)$/.test(node.nodeName) ? options.strongDelimiter : options.emDelimiter;
+			return delimiter + content + delimiter;
+		}
+	});
+
 	turndownService.addRule('highlight', {
 		filter: 'mark',
 		replacement: function(content) {
