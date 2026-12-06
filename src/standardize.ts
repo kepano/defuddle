@@ -222,7 +222,27 @@ export function standardizeContent(element: Element, metadata: DefuddleMetadata,
 				const heading = Array.from(link.children).find(
 					c => /^H[1-6]$/.test(c.nodeName)
 				) as Element | undefined;
-				if (!heading) return;
+				if (!heading) {
+					// Link cards made of plain text blocks, without a heading.
+					// <a href="/x"><p>Title</p><p>desc</p></a>
+					// → <p><a href="/x">Title</a></p><p><a href="/x">desc</a></p>
+					// Block elements inside a link would otherwise produce a Markdown
+					// link with blank lines inside [...].
+					const nodes = Array.from(link.childNodes);
+					const isTextBlock = (node: Node): node is Element => isElement(node)
+						&& (node.nodeName === 'P' || node.nodeName === 'DIV')
+						&& !node.querySelector('p, div, ul, ol, table, blockquote, pre, figure');
+					if (!nodes.some(isTextBlock)) return;
+					if (!nodes.every(node => isTextBlock(node) || (isTextNode(node) && !node.textContent?.trim()))) return;
+					nodes.filter(isTextBlock).forEach(block => {
+						if (!block.textContent?.trim() && !block.querySelector('img')) return;
+						const innerLink = link.cloneNode(false) as Element;
+						while (block.firstChild) innerLink.appendChild(block.firstChild);
+						block.appendChild(innerLink);
+					});
+					unwrapElement(link);
+					return;
+				}
 				// Move the href into the heading by wrapping its children in a new <a>
 				const innerLink = doc.createElement('a');
 				innerLink.setAttribute('href', href);
