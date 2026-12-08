@@ -89,8 +89,10 @@ export function findSmallImages(doc: Document, debug: boolean): Set<string> {
 		// Images served at ≤32px via CDN params (e.g. ?w=32 1x) are icons.
 		if (widths.length === 0 && heights.length === 0 && element.tagName.toLowerCase() === 'img') {
 			const srcset = element.getAttribute('srcset') || '';
-			// Find the 1x descriptor entry (or the smallest width descriptor)
-			const oneXMatch = srcset.match(/(\S+)\s+1x/);
+			// Find the 1x descriptor entry (or the smallest width descriptor).
+			// Only try matches where a token starts, so a long srcset without
+			// whitespace is scanned once instead of once per character.
+			const oneXMatch = srcset.match(/(?:^|\s)(\S+)\s+1x/);
 			if (oneXMatch) {
 				const urlWidth = parseInt(oneXMatch[1].match(URL_WIDTH_PATTERN)?.[1] || '0');
 				if (urlWidth > 0) widths.push(urlWidth);
