@@ -12,7 +12,7 @@ import {
 import { standardizeContent, standardizeExtractorOutput } from './standardize';
 import { standardizeFootnotes, FOOTNOTE_SECTION_RE } from './elements/footnotes';
 import { standardizeCallouts } from './elements/callouts';
-import { extractLargestUrlFromSrcset } from './elements/images';
+import { extractLargestUrlFromSrcset, parseSrcsetEntries } from './elements/images';
 import { ContentScorer, ContentScore } from './removals/scoring';
 import { findSmallImages, removeSmallImages } from './removals/small-images';
 import { removeHiddenElements } from './removals/hidden';
@@ -744,20 +744,10 @@ export class Defuddle {
 
 		// Parse srcset entries: each ends with a width descriptor (e.g. "424w")
 		// URLs may contain commas (e.g. Substack CDN), so split on width descriptors
-		const entryPattern = /(.+?)\s+(\d+(?:\.\d+)?)w/g;
 		let bestUrl = '';
 		let bestWidth = 0;
-		let match;
-		let lastIndex = 0;
 
-		while ((match = entryPattern.exec(srcset)) !== null) {
-			let url = match[1].trim();
-			if (lastIndex > 0) {
-				url = url.replace(/^,\s*/, '');
-			}
-			lastIndex = entryPattern.lastIndex;
-
-			const width = parseFloat(match[2]);
+		for (const { url, size: width } of parseSrcsetEntries(srcset, true)) {
 			if (url && width > bestWidth) {
 				bestWidth = width;
 				bestUrl = url;
@@ -1520,19 +1510,7 @@ export class Defuddle {
 			if (srcset) {
 				// Parse srcset using width/density descriptors as delimiters,
 				// not commas — URLs may contain commas (e.g. CDN transform params)
-				const entryPattern = /(.+?)\s+(\d+(?:\.\d+)?[wx])/g;
-				const entries: string[] = [];
-				let match;
-				let lastIdx = 0;
-
-				while ((match = entryPattern.exec(srcset)) !== null) {
-					let url = match[1].trim();
-					if (lastIdx > 0) {
-						url = url.replace(/^,\s*/, '');
-					}
-					lastIdx = entryPattern.lastIndex;
-					entries.push(`${resolve(url)} ${match[2]}`);
-				}
+				const entries = parseSrcsetEntries(srcset).map(({ url, descriptor }) => `${resolve(url)} ${descriptor}`);
 
 				if (entries.length > 0) {
 					el.setAttribute('srcset', entries.join(', '));
