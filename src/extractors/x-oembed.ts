@@ -213,8 +213,8 @@ export class XOembedExtractor extends BaseExtractor {
 			if (data.tweet?.article) {
 				return this.buildArticleResult(data);
 			}
-			// Otherwise use the full tweet text from FxTwitter
-			if (data.tweet?.text) {
+			// Otherwise use the full tweet text or media from FxTwitter
+			if (data.tweet?.text || data.tweet?.media?.photos?.length) {
 				return this.buildTweetResult(data);
 			}
 			return null;
@@ -331,7 +331,7 @@ export class XOembedExtractor extends BaseExtractor {
 	}
 
 	private renderTweet(tweet: FxTwitterResponse['tweet']): string {
-		const text = tweet.raw_text?.text || tweet.text;
+		const text = tweet.raw_text?.text || tweet.text || '';
 		// Filter out media facets — FxTwitter already strips pic.twitter.com
 		// links from the text, so media facet indices are stale
 		const rawFacets = (tweet.raw_text?.facets || []).filter(f => f.type !== 'media');
