@@ -1,7 +1,7 @@
 import { FOOTNOTE_INLINE_REFERENCES, BLOCK_ELEMENTS_SELECTOR, FOOTNOTE_LIST_SELECTORS } from '../constants';
 import { DebugRemoval } from '../types';
 import { textPreview, countWords, logDebug } from '../utils';
-import { getClassName } from '../utils/dom';
+import { getClassName, isPureListWrapper } from '../utils/dom';
 
 const contentIndicators = [
 	'admonition',
@@ -490,32 +490,36 @@ export class ContentScorer {
 		}
 		score -= indicatorMatches * 10;
 
-		// Check for high link density (navigation)
-		const linkElements = element.getElementsByTagName('a');
-		const links = linkElements.length;
-		const linkDensity = links / (words || 1);
-		if (linkDensity > 0.5) {
-			score -= 15;
-		}
+		const isListWrapper = isPureListWrapper(element);
 
-		// Check for high link text ratio (e.g. card groups, nav sections)
-		// Requires multiple links to avoid penalizing content paragraphs
-		// that happen to be wrapped in a single link
-		if (links > 1 && words < 80) {
-			let linkTextLength = 0;
-			for (let i = 0; i < linkElements.length; i++) {
-				linkTextLength += (linkElements[i].textContent || '').length;
-			}
-			const totalTextLength = text.length;
-			if (totalTextLength > 0 && linkTextLength / totalTextLength > 0.8) {
+		if (!isListWrapper) {
+			// Check for high link density (navigation)
+			const linkElements = element.getElementsByTagName('a');
+			const links = linkElements.length;
+			const linkDensity = links / (words || 1);
+			if (linkDensity > 0.5) {
 				score -= 15;
 			}
-		}
 
-		// Check for list structure (navigation)
-		const lists = element.getElementsByTagName('ul').length + element.getElementsByTagName('ol').length;
-		if (lists > 0 && links > lists * 3) {
-			score -= 10;
+			// Check for high link text ratio (e.g. card groups, nav sections)
+			// Requires multiple links to avoid penalizing content paragraphs
+			// that happen to be wrapped in a single link
+			if (links > 1 && words < 80) {
+				let linkTextLength = 0;
+				for (let i = 0; i < linkElements.length; i++) {
+					linkTextLength += (linkElements[i].textContent || '').length;
+				}
+				const totalTextLength = text.length;
+				if (totalTextLength > 0 && linkTextLength / totalTextLength > 0.8) {
+					score -= 15;
+				}
+			}
+
+			// Check for list structure (navigation)
+			const lists = element.getElementsByTagName('ul').length + element.getElementsByTagName('ol').length;
+			if (lists > 0 && links > lists * 3) {
+				score -= 10;
+			}
 		}
 
 		// Check for social media profile links (author bios, social widgets)
