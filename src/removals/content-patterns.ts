@@ -2,7 +2,7 @@ import { CONTENT_ELEMENT_SELECTOR } from '../constants';
 import { DebugRemoval } from '../types';
 import { textPreview, countWords, normalizeText } from '../utils';
 import { findContentStart, isAboveContentStart } from '../content-boundary';
-import { isNodeBefore } from '../utils/dom';
+import { isNodeBefore, isPureListWrapper } from '../utils/dom';
 
 const CONTENT_DATE_PATTERN = /(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*|\d{4}[-/]\d{1,2}[-/]\d{1,2})/i;
 const RELATIVE_TIME_PATTERN = /\b\d+\s+(?:second|minute|hour|day|week|month|year)s?\s+ago\b/i;
@@ -742,9 +742,11 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 		const distFromEnd = contentText.length - (listPos + listText.length);
 		if (listPos > 500 && distFromEnd > 500) continue;
 
+		const target = walkUpToWrapper(list, listText, mainContent);
+
 		// Skip lists introduced by a preceding heading or paragraph ending with ":"
 		// — those are content lists, not standalone metadata
-		const prevSibling = list.previousElementSibling;
+		const prevSibling = target.previousElementSibling;
 		if (prevSibling) {
 			// Direct heading or a wrapper div containing a heading (e.g. GitHub's div.markdown-heading)
 			if (isOrContainsHeading(prevSibling)) continue;
@@ -765,8 +767,6 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 
 		// Total text should be very short — this is metadata, not content
 		if (countWords(listText) > 30) continue;
-
-		const target = walkUpToWrapper(list, listText, mainContent);
 
 		if (debug && debugRemovals) {
 			debugRemovals.push({
@@ -1300,6 +1300,7 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// These are tag clouds or category link sections appended after the article body.
 	for (const el of mainContent.querySelectorAll('div')) {
 		if (!el.parentNode) continue;
+		if (isPureListWrapper(el)) continue;
 		const text = el.textContent?.trim() || '';
 		const words = countWords(text);
 		if (words < 1 || words > 10) continue;

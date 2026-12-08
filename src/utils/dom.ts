@@ -219,3 +219,31 @@ export function classOrIdSelector(attribute: 'class' | 'id', value: string): str
 		.replace(/[\x01-\x1f\x7f]/g, char => `\\${char.charCodeAt(0).toString(16)} `);
 	return `[${attribute}${attribute === 'class' ? '~' : ''}="${escaped}"]`;
 }
+
+/**
+ * Returns true if element is a div whose only non-whitespace content is a
+ * single <ul> or <ol> (possibly nested inside wrapper divs), as emitted by
+ * block-wrapping renderers like Obsidian Publish and Quartz.
+ */
+export function isPureListWrapper(element: Element): boolean {
+	let current: Element = element;
+	while (current.tagName.toLowerCase() === 'div') {
+		if (current.children.length !== 1) return false;
+		for (let i = 0; i < current.childNodes.length; i++) {
+			const node = current.childNodes[i];
+			if (node.nodeType === 3 && (node.textContent || '').trim()) {
+				return false;
+			}
+		}
+		const child = current.children[0];
+		const childTag = child.tagName.toLowerCase();
+		if (childTag === 'ul' || childTag === 'ol') {
+			return true;
+		}
+		if (childTag !== 'div') {
+			return false;
+		}
+		current = child;
+	}
+	return false;
+}
