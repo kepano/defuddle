@@ -1,6 +1,7 @@
 import { BaseExtractor } from './_base';
 import { ExtractorResult } from '../types/extractors';
 import { escapeHtml } from '../utils/dom';
+import { parseSrcsetEntries } from '../elements/images';
 
 const INJECTED_ATTR = 'data-defuddle-substack-post';
 
@@ -198,16 +199,9 @@ export class SubstackExtractor extends BaseExtractor {
 	private getLargestSrc(img: Element): string {
 		const srcset = img.getAttribute('srcset') || '';
 		if (srcset) {
-			const entryPattern = /(.+?)\s+(\d+(?:\.\d+)?)w/g;
 			let bestUrl = '';
 			let bestWidth = 0;
-			let match;
-			let lastIndex = 0;
-			while ((match = entryPattern.exec(srcset)) !== null) {
-				let url = match[1].trim();
-				if (lastIndex > 0) url = url.replace(/^,\s*/, '');
-				lastIndex = entryPattern.lastIndex;
-				const width = parseFloat(match[2]);
+			for (const { url, size: width } of parseSrcsetEntries(srcset, true)) {
 				if (url && width > bestWidth) {
 					bestWidth = width;
 					bestUrl = url;
