@@ -1,4 +1,5 @@
 import { describe, test, expect } from 'vitest';
+import Defuddle from '../src/index';
 import { standardizeFootnotes } from '../src/elements/footnotes';
 import { createMarkdownContent } from '../src/markdown';
 import { parseDocument } from './helpers';
@@ -37,5 +38,47 @@ describe('Footnote numbering across styles', () => {
 		`);
 
 		expect(markdown).toBe('Text[^1].\n\n[^1]: Only note');
+	});
+
+	test('pairs span.footnote-marker[data-id] with div.footnote#footnote-X', () => {
+		const markdown = footnoteMarkdown(`
+			<p>Our attention span rivals that of a sidewalk pigeon.<span data-id="24d03712-6f3b-497a-82d8-779044674703" class="footnote-marker">1</span></p>
+			<div id="footnote-24d03712-6f3b-497a-82d8-779044674703" class="wp-block-perell-footnote footnote">
+				<span class="footnote-marker">1</span>
+				<p class="wp-block-paragraph">Our culture of abundance may explain this.</p>
+			</div>
+			<p>Another point.<span data-id="a1b2c3d4-0000-1111-2222-333344445555" class="footnote-marker">2</span></p>
+			<div id="footnote-a1b2c3d4-0000-1111-2222-333344445555" class="wp-block-perell-footnote footnote">
+				<span class="footnote-marker">2</span>
+				<p class="wp-block-paragraph">Second note content.</p>
+			</div>
+		`);
+
+		expect(markdown).toBe(
+			'Our attention span rivals that of a sidewalk pigeon.[^1]\n\nAnother point.[^2]\n\n[^1]: Our culture of abundance may explain this.\n\n[^2]: Second note content.'
+		);
+	});
+
+	test('extracts span.footnote-marker + div.footnote through full Defuddle parse', () => {
+		const doc = parseDocument(`
+			<html>
+			<head><title>Essay</title></head>
+			<body>
+				<article>
+					<p>First paragraph with enough prose to be selected as main content.<span data-id="24d03712-6f3b-497a-82d8-779044674703" class="footnote-marker">1</span></p>
+					<div id="footnote-24d03712-6f3b-497a-82d8-779044674703" class="wp-block-perell-footnote footnote">
+						<span class="footnote-marker">1</span>
+						<p class="wp-block-paragraph">Our culture of abundance may explain this.</p>
+					</div>
+				</article>
+			</body>
+			</html>
+		`, 'https://perell.com/essay/example/');
+
+		const result = new Defuddle(doc, { url: 'https://perell.com/essay/example/' }).parse();
+		const markdown = createMarkdownContent(result.content, 'https://perell.com/essay/example/');
+		expect(markdown).toContain('selected as main content.[^1]');
+		expect(markdown).toContain('[^1]: Our culture of abundance may explain this.');
+		expect(markdown).not.toContain('footnote-marker');
 	});
 });
