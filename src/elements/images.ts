@@ -738,6 +738,67 @@ function processSourceElement(element: Element, doc: Document): Element {
 	return newImg;
 }
 
+export interface SrcsetEntry {
+	url: string;
+	// The number in the descriptor, e.g. 424 for "424w" or 2 for "2x"
+	size: number;
+	// The descriptor as written, e.g. "424w" or "2x"
+	descriptor: string;
+}
+
+function isLineBreak(code: number): boolean {
+	return code === 0x0a || code === 0x0d || code === 0x2028 || code === 0x2029;
+}
+
+/**
+ * Split a srcset into its URL + descriptor entries.
+ * Each entry ends with a width descriptor (e.g., "424w") or, unless `widthsOnly`
+ * is set, a density descriptor (e.g., "2x"). The URL is everything since the
+ * previous entry, so URLs that contain commas (e.g., Substack CDN URLs) stay whole.
+ *
+ * This finds the descriptors and slices the URLs between them, which takes linear
+ * time. Matching each entry with /(.+?)\s+(\d+(?:\.\d+)?)[wx]/g gives the same
+ * entries, but restarts the lazy match at every position that does not begin an
+ * entry, which is quadratic: a srcset with a long data: URI and no descriptor
+ * (as SingleFile saves inlined images) took minutes.
+ */
+export function parseSrcsetEntries(srcset: string, widthsOnly = false): SrcsetEntry[] {
+	const descriptorPattern = widthsOnly ? /\s+(\d+(?:\.\d+)?)(w)/g : /\s+(\d+(?:\.\d+)?)([wx])/g;
+	const entries: SrcsetEntry[] = [];
+	let entryStart = 0;
+	let lastLineBreak = -1;
+	let scanned = 0;
+	let match;
+
+	// A URL has at least one character
+	descriptorPattern.lastIndex = 1;
+
+	while ((match = descriptorPattern.exec(srcset)) !== null) {
+		// A URL never spans a line break; it starts after the last one
+		for (; scanned < match.index; scanned++) {
+			if (isLineBreak(srcset.charCodeAt(scanned))) lastLineBreak = scanned;
+		}
+		const urlStart = Math.max(entryStart, lastLineBreak + 1);
+		if (match.index <= urlStart) {
+			descriptorPattern.lastIndex = match.index + 1;
+			continue;
+		}
+
+		let url = srcset.slice(urlStart, match.index).trim();
+		if (entryStart > 0) {
+			// Remove leading comma separator from previous entry
+			url = url.replace(/^,\s*/, '');
+		}
+
+		entryStart = descriptorPattern.lastIndex;
+		descriptorPattern.lastIndex = entryStart + 1;
+
+		entries.push({ url, size: parseFloat(match[1]), descriptor: match[1] + match[2] });
+	}
+
+	return entries;
+}
+
 /**
  * Extract the highest-resolution URL from a srcset attribute.
  * Markdown keeps a single src, so pick the largest candidate rather than the
@@ -751,32 +812,15 @@ export function extractLargestUrlFromSrcset(srcset: string): string | null {
 
 	const trimmed = srcset.trim();
 
-	// Match srcset entries by finding URL + descriptor pairs.
-	// Each entry ends with a width descriptor (e.g., "424w") or density descriptor (e.g., "2x").
-	// The URL is everything before the whitespace that precedes the descriptor.
-	// This handles URLs containing commas (which would break a simple comma-split).
-	const entryPattern = /(.+?)\s+(\d+(?:\.\d+)?)[wx]/g;
-	let match;
-	let lastIndex = 0;
 	let bestUrl: string | null = null;
 	let bestSize = -1;
 
-	while ((match = entryPattern.exec(trimmed)) !== null) {
-		// Extract URL from this entry, trimming any leading comma+whitespace from previous entry
-		let url = match[1].trim();
-		if (lastIndex > 0) {
-			// Remove leading comma separator from previous entry
-			url = url.replace(/^,\s*/, '');
-		}
-
-		lastIndex = entryPattern.lastIndex;
-
+	for (const { url, size } of parseSrcsetEntries(trimmed)) {
 		if (!url) continue;
 
 		// Skip SVG data URLs
 		if (isSvgDataUrl(url)) continue;
 
-		const size = parseFloat(match[2]);
 		if (size > bestSize) {
 			bestSize = size;
 			bestUrl = url;
