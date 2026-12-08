@@ -700,6 +700,34 @@ export class Defuddle {
 		return bestMatch;
 	}
 
+	/**
+	 * Reject a schema.org match when it is much shorter than the page's
+	 * main content (e.g. a standfirst/dek placed in schema.org articleBody).
+	 */
+	private _isShortSchemaMatch(schemaContent: Element, doc: Document): boolean {
+		const schemaWords = countWords(schemaContent.textContent || '');
+		let paragraphWords = 0;
+		const paragraphs = doc.body.getElementsByTagName('p');
+		for (let i = 0; i < paragraphs.length; i++) {
+			paragraphWords += countWords(paragraphs[i].textContent || '');
+		}
+
+		let scoredWords = 0;
+		const scored = this.findContentByScoring(doc);
+		if (scored) {
+			if (scored.querySelector('script, style, noscript, template')) {
+				const clean = scored.cloneNode(true) as Element;
+				clean.querySelectorAll('script, style, noscript, template').forEach(el => el.remove());
+				scoredWords = countWords(clean.textContent || '');
+			} else {
+				scoredWords = countWords(scored.textContent || '');
+			}
+		}
+
+		const referenceWords = Math.max(scoredWords, paragraphWords);
+		return (schemaWords < 100 && schemaWords * 4 < referenceWords) || schemaWords * 10 < referenceWords;
+	}
+
 
 	private findLargestHiddenContentSelector(): string | undefined {
 		if (!this.doc.body) return undefined;
@@ -1011,8 +1039,12 @@ export class Defuddle {
 					if (schemaText) {
 						const schemaContent = this._findElementBySchemaText(clone.body, schemaText);
 						if (schemaContent) {
-							this._log('Found content element via schema.org text');
-							found = schemaContent;
+							if (this._isShortSchemaMatch(schemaContent, clone)) {
+								this._log('Ignoring short schema.org match; page has substantially more content');
+							} else {
+								this._log('Found content element via schema.org text');
+								found = schemaContent;
+							}
 						}
 					}
 				}

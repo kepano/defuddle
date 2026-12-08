@@ -218,6 +218,115 @@ describe('Schema.org text fallback', () => {
 		expect(result.content).toContain('<strong>formatted content</strong>');
 		expect(result.content).toContain('href="https://example.com');
 	});
+
+	test('ignores short schema.org articleBody excerpt when body has full article', () => {
+		const dek = 'The director tells us about the original plot, new capture technology, and a cast that looks more like a festival lineup than a game ensemble.';
+		const paragraphs = Array.from({ length: 12 }, (_, i) =>
+			`<p>Paragraph ${i + 1} of the real article body. The interview goes on at length about how the sequel was made, what changed from the first game, and why some story elements were kept.</p>`
+		).join('\n');
+
+		const html = `
+		<!DOCTYPE html>
+		<html>
+		<head>
+			<title>Example interview</title>
+			<script type="application/ld+json">
+			{
+				"@context": "https://schema.org",
+				"@type": "NewsArticle",
+				"headline": "Example interview",
+				"articleBody": "${dek}"
+			}
+			</script>
+		</head>
+		<body>
+			<div class="_wrap_a1b2c">
+				<div class="_head_x9y8z">
+					<h1>Example interview</h1>
+					<div class="_dek_q7w6e">${dek}</div>
+				</div>
+				<div class="_body_m3n4b">
+					${paragraphs}
+				</div>
+			</div>
+		</body>
+		</html>`;
+
+		const doc = parseDocument(html, 'https://example.com/interview');
+		const result = new Defuddle(doc, { url: 'https://example.com/interview' }).parse();
+
+		expect(result.content).toContain('Paragraph 1 of the real article body');
+		expect(result.content).toContain('Paragraph 12 of the real article body');
+		expect(result.wordCount).toBeGreaterThan(200);
+	});
+
+	test('ignores short schema.org articleBody when paragraphs are direct children of body', () => {
+		const dek = 'A brief summary of the story that also appears as the standfirst.';
+		const paragraphs = Array.from({ length: 10 }, (_, i) =>
+			`<p>Paragraph ${i + 1} of the full story with plenty of prose and details about the subject being covered in depth here.</p>`
+		).join('\n');
+
+		const html = `
+		<!DOCTYPE html>
+		<html>
+		<head>
+			<title>Direct Paragraphs</title>
+			<script type="application/ld+json">
+			{
+				"@type": "Article",
+				"articleBody": "${dek}"
+			}
+			</script>
+		</head>
+		<body>
+			<div class="dek">${dek}</div>
+			${paragraphs}
+		</body>
+		</html>`;
+
+		const doc = parseDocument(html, 'https://example.com/story');
+		const result = new Defuddle(doc, { url: 'https://example.com/story' }).parse();
+
+		expect(result.content).toContain('Paragraph 1 of the full story');
+		expect(result.content).toContain('Paragraph 10 of the full story');
+	});
+
+	test('still uses schema fallback when wrapper contains a large inline script', () => {
+		const postText = 'This is the target post content with enough words to be matched by schema fallback. It is a complete post rather than a short excerpt, and we want to make sure a large inline script in a wrapper div does not cause it to be ignored.';
+		const bigScriptPayload = 'word '.repeat(2000);
+
+		const html = `
+		<!DOCTYPE html>
+		<html>
+		<head>
+			<title>Next.js Page</title>
+			<script type="application/ld+json">
+			{
+				"@type": "SocialMediaPosting",
+				"text": "${postText}"
+			}
+			</script>
+		</head>
+		<body>
+			<div id="__next">
+				<nav><a href="/">Home</a></nav>
+				<div class="post" id="target-post">
+					<p>${postText}</p>
+				</div>
+				<div class="post" id="other-post">
+					<p>Another unrelated post in the feed.</p>
+				</div>
+				<script id="__NEXT_DATA__" type="application/json">${bigScriptPayload}</script>
+			</div>
+		</body>
+		</html>`;
+
+		const doc = parseDocument(html, 'https://example.com/post');
+		const result = new Defuddle(doc, { url: 'https://example.com/post' }).parse();
+
+		expect(result.content).toContain('target post content');
+		expect(result.content).not.toContain('Another unrelated post');
+	});
 });
 
 /**
