@@ -1,3 +1,7 @@
+## Unreleased
+
+- Images: parse `srcset` in linear time, so a long `srcset` without a descriptor (pages saved with SingleFile, which inlines images as `data:` URIs) no longer stalls `parse()` for minutes
+
 ## 0.19.13
 
 - Images: keep links, emphasis and citation markers in figure captions, and keep repeated separators like ", " (obsidianmd/obsidian#2516)
