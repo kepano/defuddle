@@ -100,6 +100,11 @@ const INLINE_REF_EXTRACTORS: Array<{ selector: string; extract: (el: any) => str
 	// O'Reilly/HTMLBook: <a data-type="noteref" href="chNN.html#chMMfnK"> — the id is the
 	// href fragment, which may include a same-document filename prefix.
 	{ selector: 'a[data-type="noteref"]', extract: (el) => getHrefFragment(el) },
+	// WordPress / perell.com: <span data-id="UUID" class="footnote-marker">1</span>
+	{
+		selector: 'span.footnote-marker[data-id]',
+		extract: (el) => (el.getAttribute('data-id') || '').toLowerCase(),
+	},
 ];
 
 class FootnoteHandler {
@@ -314,6 +319,17 @@ class FootnoteHandler {
 				if (anchor && content) {
 					this.addFootnote(state, anchor.id.replace('footnote-', '').toLowerCase(), content);
 				}
+				return;
+			}
+
+			// WordPress / perell.com: <div id="footnote-UUID" class="... footnote">
+			// containing <span class="footnote-marker">N</span> and body paragraphs
+			if (list.matches('div.footnote[id^="footnote-"]') && !list.querySelector('ol')) {
+				const id = (list.id || '').replace(/^footnote-/i, '').toLowerCase();
+				const clone = list.cloneNode(true);
+				clone.querySelector('span.footnote-marker')?.remove();
+				this.trimLeadingWhitespace(clone);
+				this.addFootnote(state, id, clone);
 				return;
 			}
 

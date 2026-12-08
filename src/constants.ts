@@ -1025,6 +1025,7 @@ export const FOOTNOTE_INLINE_REFERENCES = [
 	'span.easy-footnote > a[href^="#easy-footnote-bottom-"]', // Easy Footnotes WP plugin
 	'a.footnote[href^="#"]', // GNU Texinfo / makeinfo inline markers
 	'a[data-type="noteref"]', // O'Reilly / HTMLBook
+	'span.footnote-marker[data-id]', // WordPress / perell.com
 ].join(',');
 
 export const FOOTNOTE_LIST_SELECTORS = [
@@ -1049,6 +1050,7 @@ export const FOOTNOTE_LIST_SELECTORS = [
 	'ol.wp-block-footnotes', // WordPress block editor footnotes
 	'ol.easy-footnotes-wrapper', // Easy Footnotes WP plugin
 	'div.footnotes-segment', // GNU Texinfo / makeinfo
+	'div.footnote[id^="footnote-"]', // WordPress / perell.com
 	'#footnotes' // standardizeFootnotes output container
 ].join(',');
 
