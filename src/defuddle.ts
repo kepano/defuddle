@@ -789,7 +789,8 @@ export class Defuddle {
 		const startTime = Date.now();
 		const result = this._parse();
 
-		if ((result && result.wordCount > 0) || this.options.useAsync === false) {
+		// Images and embeds can be valid content with no words.
+		if ((result && (result.wordCount > 0 || /<(?:img|video|audio|iframe|picture|embed|object)\b/i.test(result.content))) || this.options.useAsync === false) {
 			return this._withDebugErrors(result ?? this._fallbackResponse(startTime));
 		}
 
