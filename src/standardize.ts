@@ -585,9 +585,22 @@ function unwrapLayoutTables(element: Element): void {
 		if (nonEmptyCells.length !== 1) continue;
 
 		const cell = nonEmptyCells[0];
-		const children = Array.from(cell.children).filter(
+		let children = Array.from(cell.children).filter(
 			c => c.textContent?.trim()
 		);
+
+		// Look through inline wrappers around the block (e.g. <font><b><pre>),
+		// as long as the wrapper holds no text or link of its own
+		while (children.length === 1 && children[0].tagName.toLowerCase() !== 'a' &&
+			INLINE_ELEMENTS.has(children[0].tagName.toLowerCase())) {
+			const wrapper = children[0];
+			children = Array.from(wrapper.children).filter(
+				c => c.textContent?.trim()
+			);
+			if (children.length === 1 && children[0].textContent?.trim() !== wrapper.textContent?.trim()) {
+				children = [];
+			}
+		}
 
 		if (children.length === 1 && BLOCK_LEVEL_ELEMENTS.has(children[0].tagName.toLowerCase())) {
 			table.replaceWith(children[0]);
