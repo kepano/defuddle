@@ -29,6 +29,7 @@ const TIMEZONE_WIDGET_PATTERN = /^current time in$/i;
 const PINNED_LABEL_PATTERN = /^pinned$/i;
 const AUTHOR_CONTACT_LABEL_PATTERN = /^(?:written by|(?:author|contact|reporter|correspondent)s?)$/i;
 const SHARE_AUTHOR_LABEL = /^(?:share|follow|authors?|written\s+by)$/i;
+const TOC_LABEL_PATTERN = /^(?:table of )?contents$|^on this page$|^in this (?:article|guide|post)$/i;
 // CONTENT_ELEMENT_SELECTOR minus img/picture — author avatars are common in metadata widgets
 const CONTENT_ELEMENT_NO_IMG_SELECTOR = CONTENT_ELEMENT_SELECTOR.replace(/img, picture, /, '');
 const EMAIL_PATTERN = /[\w.-]+@[\w.-]+\.\w+/;
@@ -478,7 +479,7 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 		const prevEl = target.previousElementSibling;
 		if (prevEl && HEADING_TAG_PATTERN.test(prevEl.tagName)) {
 			const hText = prevEl.textContent?.trim() || '';
-			if (/^(?:table of )?contents$|^on this page$|^in this (?:article|guide|post)$/i.test(hText)) {
+			if (TOC_LABEL_PATTERN.test(hText)) {
 				if (debug && debugRemovals) {
 					debugRemovals.push({ step: 'removeByContentPattern', reason: 'table of contents heading', text: textPreview(prevEl) });
 				}
@@ -498,6 +499,26 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 		if (prevSib?.tagName === 'HR') prevSib.remove();
 		if (nextSib?.tagName === 'HR') nextSib.remove();
 		break;
+	}
+
+	// Remove a ToC label left at the start of the content without its list,
+	// e.g. when a selector already removed the table of contents beside it.
+	const leadingText = mainContent.textContent?.trim() || '';
+	const tocLabel = Array.from(mainContent.querySelectorAll('h1, h2, h3, h4, h5, h6, p, span, div, strong, b'))
+		.find(el => TOC_LABEL_PATTERN.test(el.textContent?.trim() || ''));
+	if (tocLabel && leadingText.startsWith(tocLabel.textContent!.trim())) {
+		let target: Element = tocLabel;
+		while (target.parentElement && target.parentElement !== mainContent &&
+			target.parentElement.textContent?.trim() === target.textContent?.trim()) {
+			target = target.parentElement;
+		}
+		const next = target.nextElementSibling;
+		if (!next || !/^(?:UL|OL)$/.test(next.tagName)) {
+			if (debug && debugRemovals) {
+				debugRemovals.push({ step: 'removeByContentPattern', reason: 'orphaned table of contents label', text: textPreview(target) });
+			}
+			target.remove();
+		}
 	}
 
 	const candidates = Array.from(mainContent.querySelectorAll('p, span, div, time'));
