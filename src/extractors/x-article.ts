@@ -232,6 +232,8 @@ export class XArticleExtractor extends BaseExtractor {
 	}
 
 	private upgradeImageSrc(src: string): string {
+		if (/^\s*data:/i.test(src)) return src;
+
 		if (src.includes('&name=')) {
 			return src.replace(/&name=\w+/, '&name=large');
 		} else if (src.includes('?')) {
