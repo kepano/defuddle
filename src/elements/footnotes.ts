@@ -105,6 +105,8 @@ const INLINE_REF_EXTRACTORS: Array<{ selector: string; extract: (el: any) => str
 class FootnoteHandler {
 	private doc: any;
 	private pendingRemovals: any[] = [];
+	// Footnote lists none of whose items could be read as footnotes. They are kept as content.
+	private unusedLists = new Set<any>();
 	// References already pointing at a collected footnote, so matching must skip them.
 	private createdRefs = new Set<any>();
 
@@ -318,11 +320,16 @@ class FootnoteHandler {
 			}
 
 			const items = list.querySelectorAll('li, div[role="listitem"]');
+			let hasFootnote = false;
 			items.forEach((li: any) => {
 				const { id, content } = this.extractListItemIdAndContent(li);
+				if (id) hasFootnote = true;
 				this.addFootnote(state, id, content || li);
 			});
+			if (!hasFootnote && !list.querySelector(FOOTNOTE_LIST_SELECTORS)) this.unusedLists.add(list);
 		});
+
+		const collectedFromLists = state.count > 1;
 
 		const fallbacks = [
 			this.tryDataTypeFootnotes,
@@ -338,6 +345,8 @@ class FootnoteHandler {
 			if (state.count > 1) break;
 			fallback.call(this, element, state);
 		}
+		// A fallback may have read its footnotes from one of these lists.
+		if (!collectedFromLists && state.count > 1) this.unusedLists.clear();
 
 		return state.footnotes;
 	}
@@ -1423,7 +1432,9 @@ class FootnoteHandler {
 			orderedList.appendChild(this.createFootnoteItem(parseInt(number), data.content, data.refs));
 		});
 
-		element.querySelectorAll(FOOTNOTE_LIST_SELECTORS).forEach((list: any) => list.remove());
+		element.querySelectorAll(FOOTNOTE_LIST_SELECTORS).forEach((list: any) => {
+			if (!this.unusedLists.has(list)) list.remove();
+		});
 		this.pendingRemovals.forEach((el: any) => { if (el.parentNode) el.remove(); });
 
 		removeOrphanedDividers(element);
