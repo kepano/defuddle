@@ -1,6 +1,7 @@
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { Defuddle } from '../src/node';
+import { removeBySelector } from '../src/removals/selectors';
 import { parseLinkedomHTML } from '../src/utils/linkedom-compat';
 
 const URL_ = 'https://example.com/guide';
@@ -49,6 +50,20 @@ describe.each(['linkedom', 'jsdom'])('Table and section selector preservation (%
 		expect(result.content).toContain('blanching and freezing');
 		expect(result.content).not.toContain('Share on Facebook');
 		expect(result.content).not.toContain('Unsubscribe');
+	});
+
+	test.each([
+		['with a header row', '<thead><tr><th>Film</th><th>Year</th></tr></thead>', 100],
+		['without a header row', '', 0],
+	])('searches a long table once, not once per cell (%s)', (_name, head, keptDates) => {
+		const rows = '<tr><td class="film">Film</td><td class="date">1990</td></tr>'.repeat(100);
+		const doc = parse(`<!doctype html><html><body><table>${head}<tbody>${rows}</tbody></table></body></html>`);
+		const search = vi.spyOn(doc.querySelector('table')!, 'querySelector');
+
+		removeBySelector(doc, false);
+
+		expect(search.mock.calls.length).toBeLessThan(10);
+		expect(doc.querySelectorAll('td.date').length).toBe(keptDates);
 	});
 
 	test('still removes td.gutter inside code block tables', async () => {

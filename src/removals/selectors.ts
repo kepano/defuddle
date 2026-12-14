@@ -19,16 +19,22 @@ const LINK_ANNOTATION_REGEX = /^[\s,(–-]*(?:(?:link )?opens in (?:a )?new (?:w
 
 // Layout tables (email newsletters, old sites) put clutter in cells too, so only
 // protect cells of tables with header structure
-function isTableCellOrRow(el: Element): boolean {
+const TABLE_HEADER_SELECTOR = ':scope > caption, :scope > thead, :scope > tr > th, :scope > tbody > tr > th';
+
+// Whether to keep a table row or cell: its table has header structure and holds
+// no code (e.g. Hexo td.gutter). Searching the table for every cell is quadratic
+// in its size, so the answer is kept per table. Only valid while the DOM doesn't change.
+function isProtectedTablePart(el: Element, protectedTables: Map<Element, boolean>): boolean {
 	const tag = el.tagName;
 	if (tag !== 'TR' && tag !== 'TD' && tag !== 'TH') return false;
-	return Boolean(el.closest('table')?.querySelector(
-		':scope > caption, :scope > thead, :scope > tr > th, :scope > tbody > tr > th'
-	));
-}
-
-function isInsideCodeTable(el: Element): boolean {
-	return Boolean(el.closest('table')?.querySelector('pre'));
+	const table = el.closest('table');
+	if (!table) return false;
+	let isProtected = protectedTables.get(table);
+	if (isProtected === undefined) {
+		isProtected = Boolean(table.querySelector(TABLE_HEADER_SELECTOR)) && !table.querySelector('pre');
+		protectedTables.set(table, isProtected);
+	}
+	return isProtected;
 }
 
 function isLevelSectionHeadingId(el: Element, id: string): boolean {
@@ -60,6 +66,9 @@ export function removeBySelector(doc: Document, debug: boolean, removeExact: boo
 	// Track all elements to be removed, with their match type
 	const elementsToRemove = new Map<Element, { type: 'exact' | 'partial'; selector?: string }>();
 
+	// Removals are applied after collecting, so these answers hold for the whole pass
+	const protectedTables = new Map<Element, boolean>();
+
 	// First collect elements matching exact selectors
 	if (removeExact) {
 		const exactElements = doc.querySelectorAll(EXACT_SELECTORS_JOINED);
@@ -80,7 +89,7 @@ export function removeBySelector(doc: Document, debug: boolean, removeExact: boo
 					return;
 				}
 				// Preserve table rows and cells unless hidden or inside a code block table (e.g. Hexo td.gutter)
-				if (isTableCellOrRow(el) && !el.matches(HIDDEN_EXACT_SELECTOR) && !isInsideCodeTable(el)) {
+				if (isProtectedTablePart(el, protectedTables) && !el.matches(HIDDEN_EXACT_SELECTOR)) {
 					return;
 				}
 				// Skip elements with responsive show classes (e.g. "hidden sm:flex")
@@ -124,7 +133,7 @@ export function removeBySelector(doc: Document, debug: boolean, removeExact: boo
 				return;
 			}
 			// Preserve table rows and cells except in tables holding code (e.g. Hexo td.gutter)
-			if (isTableCellOrRow(el) && !isInsideCodeTable(el)) {
+			if (isProtectedTablePart(el, protectedTables)) {
 				return;
 			}
 
