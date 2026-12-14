@@ -52,6 +52,15 @@ function isLevelSectionHeadingId(el: Element, id: string): boolean {
 	return Boolean(slug) && (id === slug || slug.endsWith('-' + id));
 }
 
+// A same-page link that carries real text inside running prose is a citation or
+// cross-reference, not a heading permalink (those hold "#", an icon or nothing).
+function isTextAnchorInProse(el: Element): boolean {
+	if (el.tagName !== 'A' || !el.getAttribute('href')?.startsWith('#')) return false;
+	if (!/anchor/i.test(getClassName(el))) return false;
+	if (el.closest('h1, h2, h3, h4, h5, h6') || !el.closest('p, li, td, blockquote')) return false;
+	return /[\p{L}\p{N}]/u.test(el.textContent || '');
+}
+
 export function removeBySelector(doc: Document, debug: boolean, removeExact: boolean = true, removePartial: boolean = true, mainContent?: Element | null, debugRemovals?: DebugRemoval[], skipHiddenExactSelectors: boolean = false) {
 	const startTime = Date.now();
 	let exactSelectorCount = 0;
@@ -77,6 +86,11 @@ export function removeBySelector(doc: Document, debug: boolean, removeExact: boo
 				}
 				// Skip elements inside code blocks (e.g. syntax highlighting spans)
 				if (el.closest('pre, code')) {
+					return;
+				}
+				// Preserve in-prose citation links whose class merely contains "anchor"
+				// (e.g. ScienceDirect's a.anchor-primary), unlike empty heading permalinks
+				if (isTextAnchorInProse(el)) {
 					return;
 				}
 				// Preserve table rows and cells unless hidden or inside a code block table (e.g. Hexo td.gutter)
