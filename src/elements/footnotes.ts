@@ -326,9 +326,9 @@ class FootnoteHandler {
 
 		const fallbacks = [
 			this.tryDataTypeFootnotes,
-			this.tryGenericIdDetection,
 			this.tryWordExport,
 			this.tryGoogleDocs,
+			this.tryGenericIdDetection,
 			this.tryLabeledSection,
 			this.tryLooseFootnotes,
 			this.tryClassFootnote,
@@ -383,34 +383,33 @@ class FootnoteHandler {
 		const fragmentSet = new Set(candidateRefs.keys());
 		const containers = element.querySelectorAll('div, section, aside, footer, ol, ul');
 		let bestContainer: any = null;
-		let bestMatchCount = 0;
+		let bestElements: Array<{ el: any; id: string }> = [];
 
 		containers.forEach((container: any) => {
 			if (container === element) return;
-			const matchCount = this.findMatchingFootnoteElements(container, fragmentSet).length;
-			if (matchCount >= 2 && matchCount >= bestMatchCount) {
-				bestMatchCount = matchCount;
-				bestContainer = container;
-			}
+			const matched = this.findMatchingFootnoteElements(container, fragmentSet);
+			if (matched.length < 2 || matched.length < bestElements.length) return;
+
+			// Validate: require >=75% of external candidate refs (anchors outside the container,
+			// i.e. not back-links) to point to footnote elements in this container.
+			// This prevents equation/theorem cross-references or outer body wrappers containing
+			// bidirectional refs from being mis-classified as footnote containers.
+			const footnoteFragments = new Set(matched.map(({ id }) => id));
+			let externalTotal = 0, externalMatch = 0;
+			candidateRefs.forEach((anchors: any[], frag: string) => {
+				if (anchors.some((a: any) => container.contains(a))) return; // back-link
+				externalTotal++;
+				if (footnoteFragments.has(frag)) externalMatch++;
+			});
+			if (externalMatch < Math.max(2, Math.ceil(externalTotal * 0.75))) return;
+
+			bestElements = matched;
+			bestContainer = container;
 		});
 
 		if (!bestContainer) return;
 
-		// Validate: require >=75% of external candidate refs (anchors outside the container,
-		// i.e. not back-links) to point to footnote elements in this container.
-		// This prevents equation/theorem cross-references in the body from being
-		// mis-classified as footnotes when only a subset link to any one container.
-		const orderedElements = this.findMatchingFootnoteElements(bestContainer, fragmentSet);
-		const footnoteFragments = new Set(orderedElements.map(({ id }) => id));
-		let externalTotal = 0, externalMatch = 0;
-		candidateRefs.forEach((anchors: any[], frag: string) => {
-			if (anchors.some((a: any) => bestContainer.contains(a))) return; // back-link
-			externalTotal++;
-			if (footnoteFragments.has(frag)) externalMatch++;
-		});
-		if (externalMatch < Math.max(2, Math.ceil(externalTotal * 0.75))) bestContainer = null;
-
-		orderedElements.forEach(({ el, id }) => {
+		bestElements.forEach(({ el, id }) => {
 			if (state.processedIds.has(id)) return;
 
 			const contentDiv = element.ownerDocument.createElement('div');
@@ -452,7 +451,7 @@ class FootnoteHandler {
 			this.addFootnote(state, id, contentDiv);
 		});
 
-		if (bestContainer) this.pendingRemovals.push(bestContainer);
+		this.pendingRemovals.push(bestContainer);
 	}
 
 	// Microsoft Word HTML export: body refs use href="#_ftn[N]",
@@ -468,6 +467,7 @@ class FootnoteHandler {
 		});
 		pairs.sort((a, b) => a.num - b.num);
 
+		let firstContainer: any = null;
 		pairs.forEach(({ num, anchor }) => {
 			const originalId = `_ftn${num}`;
 			if (state.processedIds.has(originalId)) return;
@@ -479,6 +479,7 @@ class FootnoteHandler {
 				container = container.parentElement;
 			}
 			if (!container || container === element) return;
+			if (!firstContainer) firstContainer = container;
 
 			const clone = container.cloneNode(true) as any;
 			const backrefAnchor = clone.querySelector('a[href*="_ftnref"]');
@@ -486,6 +487,7 @@ class FootnoteHandler {
 				const wrapSup = backrefAnchor.closest('sup');
 				if (wrapSup) wrapSup.remove();
 				else backrefAnchor.remove();
+				this.trimLeadingWhitespace(clone);
 			}
 
 			const contentDiv = element.ownerDocument.createElement('div');
@@ -493,7 +495,21 @@ class FootnoteHandler {
 
 			this.addFootnote(state, originalId, contentDiv, num);
 			this.pendingRemovals.push(container);
+			const parent = container.parentElement;
+			if (parent && parent !== element && parent.tagName.toLowerCase() === 'div' && parent.children.length === 1) {
+				this.pendingRemovals.push(parent);
+			}
 		});
+
+		if (firstContainer) {
+			const firstParent = firstContainer.parentElement;
+			const scanFrom = (firstParent && firstParent !== element && firstParent.tagName.toLowerCase() === 'div' && firstParent.children.length === 1)
+				? firstParent : firstContainer;
+			const prev = scanFrom.previousElementSibling;
+			if (prev?.tagName?.toLowerCase() === 'hr') {
+				this.pendingRemovals.push(prev);
+			}
+		}
 	}
 
 	// Google Docs/Sites: p[id^="ftnt"] with back-link a[href*="#ftnt_ref"]

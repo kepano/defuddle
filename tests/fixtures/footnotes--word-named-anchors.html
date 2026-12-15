@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>Word HTML footnotes: named anchors in document wrapper</title>
+</head>
+<body>
+  <!--
+    Microsoft Word HTML export pattern where both inline references
+    (a[name="_ftnrefN"][href="#_ftnN"]) and footnote definitions
+    (a[name="_ftnN"][href="#_ftnrefN"]) share a document wrapper div.
+  -->
+  <article>
+    <div class="document">
+      <h1>Word HTML footnotes: named anchors in document wrapper</h1>
+
+      <p>The first point rests on historical context.<a name="_ftnref1" href="#_ftn1">[1]</a></p>
+
+      <p>The second point draws on a later study.<a name="_ftnref2" href="#_ftn2">[2]</a></p>
+
+      <div>
+        <hr align="left" size="1" width="33%" />
+        <div>
+          <p class="MsoFootnoteText"><a name="_ftn1" href="#_ftnref1">[1]</a>&nbsp;First reference note.</p>
+        </div>
+        <div>
+          <p class="MsoFootnoteText"><a name="_ftn2" href="#_ftnref2">[2]</a>&nbsp;Second reference note.</p>
+        </div>
+      </div>
+    </div>
+  </article>
+</body>
+</html>
