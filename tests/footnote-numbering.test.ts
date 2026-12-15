@@ -38,4 +38,51 @@ describe('Footnote numbering across styles', () => {
 
 		expect(markdown).toBe('Text[^1].\n\n[^1]: Only note');
 	});
+
+	test('numbers Word export footnotes from 1 when body refs carry named anchors', () => {
+		const markdown = footnoteMarkdown(`
+			<div class="document">
+				<p>First paragraph.<a name="_ftnref1" href="#_ftn1">[1]</a></p>
+				<p>Second paragraph.<a name="_ftnref2" href="#_ftn2">[2]</a></p>
+				<div>
+					<hr />
+					<div><p class="MsoFootnoteText"><a name="_ftn1" href="#_ftnref1">[1]</a>&nbsp;First note.</p></div>
+					<div><p class="MsoFootnoteText"><a name="_ftn2" href="#_ftnref2">[2]</a>&nbsp;Second note.</p></div>
+				</div>
+			</div>
+		`);
+
+		expect(markdown).toBe('First paragraph.[^1]\n\nSecond paragraph.[^2]\n\n[^1]: First note.\n\n[^2]: Second note.');
+	});
+
+	test('picks the validated inner footnote container when body refs also carry named anchors', () => {
+		const markdown = footnoteMarkdown(`
+			<div class="wrapper">
+				<p>Alpha.<a name="ref1" href="#note1">[1]</a></p>
+				<p>Beta.<a name="ref2" href="#note2">[2]</a></p>
+				<div class="notes">
+					<p><a name="note1" href="#ref1">[1]</a> First generic note.</p>
+					<p><a name="note2" href="#ref2">[2]</a> Second generic note.</p>
+				</div>
+			</div>
+		`);
+
+		expect(markdown).toBe('Alpha.[^1]\n\nBeta.[^2]\n\n[^1]: First generic note.\n\n[^2]: Second generic note.');
+	});
+
+	test('does not collect non-footnote cross-references when generic validation fails', () => {
+		const markdown = footnoteMarkdown(`
+			<div class="section">
+				<p id="eq1">Equation one.</p>
+				<p id="eq2">Equation two.</p>
+			</div>
+			<p>See <a href="#eq1">(1)</a>, <a href="#eq2">(2)</a>, <a href="#eq3">(3)</a>, <a href="#eq4">(4)</a>.</p>
+			<p id="eq3">Equation three.</p>
+			<p id="eq4">Equation four.</p>
+		`);
+
+		expect(markdown).not.toContain('[^1]');
+		expect(markdown).toContain('Equation one.');
+		expect(markdown).toContain('Equation two.');
+	});
 });
