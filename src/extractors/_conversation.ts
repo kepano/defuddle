@@ -22,8 +22,8 @@ export abstract class ConversationExtractor extends BaseExtractor {
 		container.appendChild(parseHTML(tempDoc, rawContentHtml));
 		tempDoc.body.appendChild(container);
 
-		// Run Defuddle on our formatted content
-		const defuddled = new Defuddle(tempDoc, { url: 'about:blank' }).parse();
+		// These are already extracted messages. Headings like "Recommended" aren't navigation here.
+		const defuddled = new Defuddle(tempDoc, { url: 'about:blank', removeLowScoring: false }).parse();
 		const contentHtml = defuddled.content;
 
 		return {
