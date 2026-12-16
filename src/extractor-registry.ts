@@ -132,7 +132,7 @@ export class ExtractorRegistry {
 
 		this.register({
 			patterns: [
-				/^https?:\/\/gemini\.google\.com\/app\/.*/
+				/^https?:\/\/gemini\.google\.com\/(app|share)\/.*/
 			],
 			extractor: GeminiExtractor
 		});
