@@ -745,8 +745,9 @@ function processSourceElement(element: Element, doc: Document): Element {
  * Handles URLs that contain commas (e.g., Substack CDN URLs like
  * https://substackcdn.com/image/fetch/$s_!YemM!,w_424,c_limit,f_webp/...)
  * by parsing based on width/density descriptors rather than splitting on commas.
+ * Pass a candidates array to collect the renditions in the same pass.
  */
-export function extractLargestUrlFromSrcset(srcset: string): string | null {
+export function extractLargestUrlFromSrcset(srcset: string, candidates?: string[]): string | null {
 	if (!srcset || !srcset.trim()) return null;
 
 	const trimmed = srcset.trim();
@@ -776,6 +777,7 @@ export function extractLargestUrlFromSrcset(srcset: string): string | null {
 		// Skip SVG data URLs
 		if (isSvgDataUrl(url)) continue;
 
+		candidates?.push(url);
 		const size = parseFloat(match[2]);
 		if (size > bestSize) {
 			bestSize = size;
