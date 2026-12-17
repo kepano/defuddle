@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- {"url":"https://www.example.com/harbor"} -->
+<html>
+<head><title>Harbor photographs</title></head>
+<body>
+	<article>
+		<h1>Harbor photographs</h1>
+		<p>The harbor looked different each morning. These photographs show the same stretch of water at dawn and again in the evening.</p>
+		<figure>
+			<img src="https://images.example.com/id1/public" alt="Harbor">
+			<img src="https://images.example.com/id2/public" alt="Harbor">
+			<figcaption>Two views of the harbor</figcaption>
+		</figure>
+		<figure>
+			<img src="/photo.jpg?id=1">
+			<img src="/photo.jpg?id=2">
+			<figcaption>The tide coming in</figcaption>
+		</figure>
+		<figure>
+			<img src="/pier.jpg" alt="Pier">
+			<img src="/pier-300x200.jpg" alt="Pier">
+			<figcaption>The pier at sunset</figcaption>
+		</figure>
+		<figure>
+			<img src="/ferry-300x200.jpg" alt="Ferry">
+			<img src="/ferry.jpg" srcset="/ferry?id=30 300w, /ferry?id=60 600w, /ferry?id=90 900w" alt="Ferry">
+			<img src="/ferry?id=60" alt="Ferry">
+			<img src="/ferry?id=90" alt="Ferry">
+			<figcaption>Last ferry home</figcaption>
+		</figure>
+	</article>
+</body>
+</html>

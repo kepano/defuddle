@@ -30,19 +30,60 @@ interface StyleChange {
 /** Keys from extractor variables that map to top-level DefuddleResponse fields */
 const STANDARD_VARIABLE_KEYS = new Set(['title', 'author', 'published', 'site', 'description', 'image', 'language']);
 
-const IMAGE_SIZE_WORD = /^(?:large|medium|small|thumb|thumbnail|full|original|scaled|\d+x\d+|\d+x|[wh]\d+|\d+[wh])$/;
+const IMAGE_SIZE_WORD = /^(?:large|medium|small|thumb|thumbnail|full|original|scaled|\d+x\d+|\d+x|[wh]\d+|\d+[wh])$/i;
 
-/** The image's file name without its extension and size words: `portrait-large.webp` → `portrait`. */
-function imageStem(src: string): string {
-	let path = src;
+/** Compare renditions of one image without dropping IDs in the path or query. */
+function imageKey(src: string | null): string {
+	if (!src || src.startsWith('data:')) return '';
 	try {
-		const url = new URL(src, 'https://example.invalid');
+		let url = new URL(src, 'https://example.invalid');
 		// Image proxies such as Next.js /_next/image name the file in ?url=
 		const proxied = url.searchParams.get('url');
-		path = proxied ? new URL(proxied, url).pathname : url.pathname;
-	} catch {}
-	const name = (path.split('/').pop() || '').toLowerCase().replace(/\.[a-z0-9]+$/, '');
-	return name.split(/[-_.@]+/).filter(word => word && !IMAGE_SIZE_WORD.test(word)).join('-');
+		if (proxied) url = new URL(proxied, url);
+
+		const start = url.pathname.lastIndexOf('/') + 1;
+		// A dotted resource ID is not a file extension. Only strip image formats.
+		const name = url.pathname.slice(start).replace(/\.(?:avif|gif|jpe?g|png|svg|webp)$/i, '');
+		// Keep the separators in the name; only trailing size words are renditions.
+		const parts = name.split(/([-_.@]+)/);
+		while (parts.length > 1 && IMAGE_SIZE_WORD.test(parts[parts.length - 1])) {
+			parts.length -= 2;
+		}
+		url.pathname = url.pathname.slice(0, start) + parts.join('');
+		// Drop numeric dimensions without re-encoding the other query values.
+		url.search = url.search.slice(1).split('&')
+			.filter(part => !/^(?:w|h|width|height)=\d+$/.test(part)).join('&');
+		return url.href;
+	} catch {
+		return src;
+	}
+}
+
+/** Resolve explicit srcset variants before grouping, regardless of DOM order. */
+function figureImages(images: Element[]) {
+	const variants = new Map<string, string | null>();
+	const sources = images.map(img => {
+		const src = img.getAttribute('src') || '';
+		const srcset = img.getAttribute('srcset');
+		if (!srcset) return { img, key: imageKey(src) };
+
+		// The fallback may not be listed, and may itself have a resized copy.
+		const candidates = [src];
+		const best = imageKey(extractLargestUrlFromSrcset(srcset, candidates));
+		if (!best) return { img, key: imageKey(src) };
+		for (const candidate of candidates) {
+			const key = imageKey(candidate);
+			if (!key) continue;
+			// A preview shared by different sets cannot identify either image.
+			const previous = variants.get(key);
+			variants.set(key, previous === undefined || previous === best ? best : null);
+		}
+		return { img, key: best };
+	});
+	for (const source of sources) {
+		source.key = variants.get(source.key) ?? source.key;
+	}
+	return sources;
 }
 
 export class Defuddle {
@@ -370,23 +411,21 @@ export class Defuddle {
 				.filter(img => !img.closest('noscript') && img.parentElement);
 			if (figImgs.length < 2) continue;
 
-			// A copy has the same file name apart from size words, and the same
+			// A copy has the same image URL apart from size variants, and the same
 			// alt or none, so a gallery's different images stay apart.
 			const groups = new Map<string, Element[]>();
 			const unlabeled = new Map<string, Element[]>();
-			for (const img of figImgs) {
-				const src = img.getAttribute('src') || extractLargestUrlFromSrcset(img.getAttribute('srcset') || '') || '';
-				if (!src || src.startsWith('data:')) continue;
+			for (const { img, key: image } of figureImages(figImgs)) {
+				if (!image) continue;
 				const alt = (img.getAttribute('alt') || '').trim();
-				const stem = imageStem(src);
 				const target = alt ? groups : unlabeled;
-				const key = alt ? `${alt}\n${stem}` : stem;
+				const key = alt ? `${alt}\n${image}` : image;
 				target.set(key, [...(target.get(key) || []), img]);
 			}
-			for (const [stem, imgs] of unlabeled) {
-				const labeled = Array.from(groups.keys()).find(key => key.endsWith(`\n${stem}`));
+			for (const [image, imgs] of unlabeled) {
+				const labeled = Array.from(groups.keys()).find(key => key.endsWith(`\n${image}`));
 				if (labeled) groups.get(labeled)!.push(...imgs);
-				else groups.set(stem, imgs);
+				else groups.set(image, imgs);
 			}
 
 			for (const group of groups.values()) {
