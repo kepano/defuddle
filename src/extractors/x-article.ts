@@ -2,14 +2,18 @@ import { BaseExtractor, ExtractorOptions } from './_base';
 import { ExtractorResult } from '../types/extractors';
 import { serializeHTML, escapeHtml } from '../utils/dom';
 
+// The X redesign from November 2026 has no data-testid attributes. It marks
+// an article's parts with data-article-part (cover, title, byline, body), and
+// the body's HTML is in [data-article-body-html], with pictures in <figure>.
 const SELECTORS = {
 	ARTICLE_READ_VIEW: '[data-testid="twitterArticleReadView"]',
-	ARTICLE_CONTAINER: '[data-testid="twitterArticleRichTextView"]',
-	TITLE: '[data-testid="twitter-article-title"]',
+	ARTICLE_CONTAINER: '[data-testid="twitterArticleRichTextView"], [data-article-body-html]',
+	TITLE: '[data-testid="twitter-article-title"], [data-article-part="title"]',
+	COVER_IMAGE: '[data-article-part="cover"] img',
 	AUTHOR: '[itemprop="author"]',
 	AUTHOR_NAME: 'meta[itemprop="name"]',
 	AUTHOR_HANDLE: 'meta[itemprop="additionalName"]',
-	IMAGES: '[data-testid="tweetPhoto"] img',
+	IMAGES: '[data-testid="tweetPhoto"] img, figure img',
 	DRAFT_PARAGRAPHS: '.longform-unstyled, .public-DraftStyleDefault-block',
 	BOLD_SPANS: 'span[style*="font-weight: bold"]',
 	DRAFT_ATTRIBUTES: '[data-offset-key]',
@@ -99,9 +103,9 @@ export class XArticleExtractor extends BaseExtractor {
 
 	private extractHeaderImage(): string {
 		const readView = this.document.querySelector(SELECTORS.ARTICLE_READ_VIEW);
-		if (!readView) return '';
-
-		const headerPhoto = readView.querySelector(SELECTORS.IMAGES);
+		const headerPhoto = readView
+			? readView.querySelector(SELECTORS.IMAGES)
+			: this.document.querySelector(SELECTORS.COVER_IMAGE);
 		if (!headerPhoto) return '';
 
 		if (this.articleContainer!.contains(headerPhoto)) return '';
@@ -232,8 +236,11 @@ export class XArticleExtractor extends BaseExtractor {
 	}
 
 	private upgradeImageSrc(src: string): string {
-		if (src.includes('&name=')) {
-			return src.replace(/&name=\w+/, '&name=large');
+		// the size is the name= parameter, first or later in the query. An image
+		// unwrapped from its link stays in its <figure> and is upgraded twice, so
+		// an upgraded src must come out unchanged.
+		if (/[?&]name=/.test(src)) {
+			return src.replace(/([?&])name=\w+/, '$1name=large');
 		} else if (src.includes('?')) {
 			return `${src}&name=large`;
 		}
