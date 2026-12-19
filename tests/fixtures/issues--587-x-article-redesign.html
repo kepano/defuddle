@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<!-- {"url":"https://x.com/janedoe/status/1234567890123456789"} -->
+<!-- X Article in the November 2026 redesign, as the server renders it. There
+     are no data-testid attributes: the article's parts are marked with
+     data-article-part (cover, title, byline, body), the body's HTML is in
+     [data-article-body-html], and body pictures sit in <figure>. The article
+     is streamed into a hidden segment (#S:1) that scripts later move into the
+     focal post, which holds only a <template> until then. -->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Jane Doe on X: "Lorem Ipsum Dolor Sit Amet" / X</title>
+    <meta property="og:type" content="article">
+    <meta property="og:title" content="Jane Doe on X: &quot;Lorem Ipsum Dolor Sit Amet&quot;">
+</head>
+<body>
+    <main>
+        <ol>
+            <li>
+                <article>
+                    <div>
+                        <a href="/janedoe">Jane Doe</a>
+                        <a href="/janedoe">@janedoe</a>
+                        <a href="/janedoe/status/1234567890123456789"><time datetime="2026-12-01T12:00:00.000Z">Dec 1</time></a>
+                    </div>
+                    <a href="/janedoe/article/1234567890123456790">Lorem Ipsum Dolor Sit Amet</a>
+                    <template id="B:1"></template>
+                </article>
+            </li>
+        </ol>
+    </main>
+    <div hidden id="S:1">
+        <div data-article-part="cover">
+            <img src="https://pbs.twimg.com/media/PlaceholderCover?format=jpg&name=small" alt="">
+        </div>
+        <h1 data-article-part="title">Lorem Ipsum Dolor Sit Amet</h1>
+        <div data-article-part="byline">
+            <a href="/janedoe">Jane Doe</a>
+            <a href="/janedoe">@janedoe</a>
+        </div>
+        <div data-article-part="body">
+            <style>[data-article-body-html] p { margin: 0 0 1em; }</style>
+            <div data-article-body-html>
+                <p>Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.</p>
+                <h2>Ut enim ad minim</h2>
+                <p><strong>Veniam quis nostrud:</strong> exercitation ullamco laboris nisi ut aliquip ex ea <a href="https://example.com/commodo">commodo consequat</a>.</p>
+                <figure>
+                    <a href="/janedoe/article/1234567890123456790/media/1"><img src="https://pbs.twimg.com/media/PlaceholderOne?name=small" alt="Placeholder image"></a>
+                </figure>
+                <p>Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.</p>
+                <figure>
+                    <img src="https://pbs.twimg.com/media/PlaceholderTwo?format=png&name=900x900" alt="">
+                </figure>
+                <p>Excepteur sint occaecat cupidatat non proident:</p>
+                <ul>
+                    <li>Sunt in culpa qui officia deserunt mollit anim</li>
+                    <li>Id est laborum, sed ut perspiciatis unde omnis</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
