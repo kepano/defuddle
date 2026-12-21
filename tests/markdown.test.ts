@@ -1,4 +1,5 @@
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, vi } from 'vitest';
+import TurndownService from 'turndown';
 import { createMarkdownContent } from '../src/markdown';
 import { Defuddle } from '../src/node';
 import { parseDocument } from './helpers';
@@ -538,5 +539,20 @@ describe('Markdown conversion', () => {
 			);
 			expect(markdown).not.toContain('[ ]');
 		});
+	});
+});
+
+describe('table cells', () => {
+	test('should convert cell nodes without reparsing their HTML', () => {
+		const spy = vi.spyOn(TurndownService.prototype, 'turndown');
+		const markdown = createMarkdownContent(
+			'<table><tr><th>a</th><th>b</th></tr><tr><td><em>c</em></td><td>d</td></tr></table>',
+			'https://example.com'
+		);
+		const inputs = spy.mock.calls.slice(1).map(([input]) => typeof input);
+		spy.mockRestore();
+
+		expect(markdown).toBe('| a | b |\n| --- | --- |\n| *c* | d |');
+		expect(inputs).toEqual(['object', 'object', 'object', 'object']);
 	});
 });
