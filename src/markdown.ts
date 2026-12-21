@@ -355,7 +355,7 @@ export function createMarkdownContent(content: string, url: string) {
 				return cellElements.map((cell: any) => {
 					// A Markdown table row is one line, so a cell's lines join with <br>,
 					// except inside math and code, which stay on one line as before
-					let cellContent = turndownService.turndown(serializeHTML(cell))
+					let cellContent = turndownService.turndown(cell)
 						.replace(CELL_ONE_LINE_RE, segment => segment.replace(/\s*\n\s*/g, ' '))
 						.split(/\n+/)
 						.map(line => line.trim())
