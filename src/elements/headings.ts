@@ -1,22 +1,31 @@
 import { ALLOWED_ATTRIBUTES } from "../constants";
+import { asciiLower, getElementsByTag, isBackCompat } from "../utils/dom";
 
-const HEADING_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 
 /**
  * Remove permalink anchors from headings and definition terms.
  * Handles symbols (#, ¶, §, 🔗), empty links, and class-based anchors.
  */
 export function removePermalinkAnchors(element: Element): void {
-	const links = Array.from(element.getElementsByTagName('a'));
+	if (isBackCompat(element)) {
+		Array.from(element.querySelectorAll(
+			'h1 a, h2 a, h3 a, h4 a, h5 a, h6 a, a.permalink, a.anchor-link, a.heading-anchor'
+		)).forEach(link => {
+			if (isPermalinkAnchor(link)) link.remove();
+		});
+		return;
+	}
+
+	const links = getElementsByTag(element, 'a');
 	for (let i = 0; i < links.length; i++) {
 		const link = links[i];
 		let inHeading = false;
 		for (let cur = link.parentElement; cur; cur = cur.parentElement) {
-			if (HEADING_TAGS.has(cur.tagName.toUpperCase())) {
+			if (HEADING_TAGS.has(asciiLower(cur.tagName))) {
 				inHeading = true;
 				break;
 			}
-			if (cur === element) break;
 		}
 		if (!inHeading) {
 			const cls = link.getAttribute('class') || '';
@@ -31,10 +40,10 @@ export function removePermalinkAnchors(element: Element): void {
 }
 
 export function isPermalinkAnchor(node: Element): boolean {
-	if (node.tagName.toUpperCase() !== 'A') return false;
+	if (asciiLower(node.tagName) !== 'a') return false;
 	const href = node.getAttribute('href') || '';
 	const parent = node.parentElement;
-	if (parent && parent.tagName.toUpperCase() === 'SUP' && parent.id.startsWith('fnref:') && href.startsWith('#fn:')) {
+	if (parent && asciiLower(parent.tagName) === 'sup' && (parent.getAttribute('id') || '').startsWith('fnref:') && href.startsWith('#fn:')) {
 		return false;
 	}
 	const title = (node.getAttribute('title') || '').toLowerCase();
@@ -57,8 +66,8 @@ function appendHeadingContent(source: Node, target: Element): void {
 			target.appendChild(node);
 		} else if (node.nodeType === 1) {
 			const el = node as Element;
-			const tag = el.tagName.toUpperCase();
-			if (tag === 'MATH' || (tag === 'SUP' && el.id.startsWith('fnref:'))) {
+			const tag = asciiLower(el.tagName);
+			if (tag === 'math' || (tag === 'sup' && (el.getAttribute('id') || '').startsWith('fnref:'))) {
 				target.appendChild(el);
 			} else {
 				appendHeadingContent(el, target);

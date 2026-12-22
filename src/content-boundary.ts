@@ -1,5 +1,5 @@
 import { countWords, normalizeText } from './utils';
-import { isNodeBefore } from './utils/dom';
+import { isNodeBefore, nextElement, toAsciiUpper } from './utils/dom';
 
 const DATE_PATTERN = /(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*|\d{4}[-/]\d{1,2}[-/]\d{1,2})/i;
 const BYLINE_PATTERN = /^by\s+\S/i;
@@ -17,25 +17,19 @@ const PROSE_MIN_WORDS = 7;
 function findTitleElement(mainContent: Element, title: string): Element | null {
 	const normalizedTitle = normalizeText(title);
 	if (!normalizedTitle) return null;
-	const walk = (root: Element): Element | null => {
-		for (let el = root.firstElementChild; el; el = el.nextElementSibling) {
-			const tag = el.tagName.toUpperCase();
-			if ((tag === 'H1' || tag === 'H2') && normalizeText(el.textContent || '') === normalizedTitle) {
-				return el;
-			}
-			if (el.firstElementChild) {
-				const found = walk(el);
-				if (found) return found;
-			}
+	for (let el = mainContent.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
+		if ((tag === 'H1' || tag === 'H2') && normalizeText(el.textContent || '') === normalizedTitle) {
+			return el;
 		}
-		return null;
-	};
-	return walk(mainContent);
+		el = nextElement(el, mainContent, tag !== 'TEMPLATE');
+	}
+	return null;
 }
 
 function hasSkipAncestor(el: Element): boolean {
 	for (let cur: Element | null = el; cur; cur = cur.parentElement) {
-		if (SKIP_ANCESTOR_TAGS.has(cur.tagName.toUpperCase())) return true;
+		if (SKIP_ANCESTOR_TAGS.has(toAsciiUpper(cur.tagName))) return true;
 		const role = cur.getAttribute('role');
 		if (role === 'dialog' || role === 'alertdialog') return true;
 	}
@@ -43,23 +37,33 @@ function hasSkipAncestor(el: Element): boolean {
 }
 
 function hasDisallowedDescendant(root: Element): boolean {
-	for (let el = root.firstElementChild; el; el = el.nextElementSibling) {
-		const tag = el.tagName.toUpperCase();
+	for (let el = root.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
 		if (tag === 'SCRIPT' || tag === 'STYLE') return true;
 		const role = el.getAttribute('role');
 		if (role === 'dialog' || role === 'alertdialog') return true;
-		if (el.firstElementChild && hasDisallowedDescendant(el)) return true;
+		el = nextElement(el, root, tag !== 'TEMPLATE');
 	}
 	return false;
 }
 
 function linkTextLength(el: Element): number {
 	let len = 0;
-	const links = el.getElementsByTagName('a');
-	for (let i = 0; i < links.length; i++) {
-		len += (links[i].textContent || '').length;
+	for (let cur = el.firstElementChild; cur; ) {
+		const tag = toAsciiUpper(cur.tagName);
+		if (tag === 'A') len += (cur.textContent || '').length;
+		cur = nextElement(cur, el, tag !== 'TEMPLATE');
 	}
 	return len;
+}
+
+function hasDescendantParagraph(el: Element): boolean {
+	for (let cur = el.firstElementChild; cur; ) {
+		const tag = toAsciiUpper(cur.tagName);
+		if (tag === 'P') return true;
+		cur = nextElement(cur, el, tag !== 'TEMPLATE');
+	}
+	return false;
 }
 
 function isProseBlock(el: Element): boolean {
@@ -85,7 +89,7 @@ function isProseBlock(el: Element): boolean {
 	if (linkTextLength(el) > text.length * 0.7) return false;
 	// A DIV whose text comes from spans/labels (cookie banners, button groups)
 	// can pass the word-count bar without actually containing article prose.
-	if (el.tagName === 'DIV' && el.getElementsByTagName('p').length === 0) return false;
+	if (el.tagName === 'DIV' && !hasDescendantParagraph(el)) return false;
 
 	return true;
 }

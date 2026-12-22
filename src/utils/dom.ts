@@ -27,7 +27,8 @@ export function serializeHTML(el: { innerHTML: string }): string {
  * Uses a <textarea> element which is safe for entity decoding.
  */
 export function decodeHTMLEntities(doc: Document, text: string): string {
-	if (!text || !text.includes('&')) return text;
+	// Skip textarea round-trip when no entity, CR, NUL, or markup can alter the value.
+	if (!text || !/[&\r\0<]/.test(text)) return text;
 	const textarea = doc.createElement('textarea');
 	textarea.innerHTML = text;
 	return textarea.value;
@@ -184,6 +185,31 @@ export function isDirectTableChild(el: Node, ancestor: Node): boolean {
 	return parent === ancestor;
 }
 
+export function toAsciiUpper(s: string): string {
+	return s.replace(/[a-z]/g, c => c.toUpperCase());
+}
+
+export function toAsciiLower(s: string): string {
+	return s.replace(/[A-Z]/g, c => c.toLowerCase());
+}
+
+// Advance iteratively in pre-order within root so deep trees don't overflow and templates can be skipped.
+export function nextElement(cur: Element, root: Node, descend: boolean): Element | null {
+	if (descend) {
+		const first = cur.firstElementChild;
+		if (first) return first;
+	}
+	let node: Element | null = cur;
+	while (node && node !== root) {
+		const next = node.nextElementSibling;
+		if (next) return next;
+		const parent = node.parentNode;
+		if (!parent || parent === root || parent.nodeType !== 1) return null;
+		node = parent as Element;
+	}
+	return null;
+}
+
 /** Document order without relying on linkedom's cross-parent compareDocumentPosition. */
 export function isNodeBefore(node: Node, other: Node): boolean {
 	if (node === other) return false;
@@ -247,4 +273,78 @@ export function classOrIdSelector(attribute: 'class' | 'id', value: string): str
 	const escaped = value.replace(/["\\]/g, '\\$&')
 		.replace(/[\x01-\x1f\x7f]/g, char => `\\${char.charCodeAt(0).toString(16)} `);
 	return `[${attribute}${attribute === 'class' ? '~' : ''}="${escaped}"]`;
+}
+
+// ASCII-only lowercasing matches HTML selector case folding without Unicode folding.
+export function asciiLower(s: string): string {
+	return s.replace(/[A-Z]/g, c => c.toLowerCase());
+}
+
+export function isBackCompat(node: Document | Element): boolean {
+	const doc = node.nodeType === 9 ? (node as Document) : node.ownerDocument;
+	return doc?.compatMode === 'BackCompat';
+}
+
+export function matchesClass(el: Element, className: string): boolean {
+	if (!el.getAttribute('class')) return false;
+	if (isBackCompat(el)) return el.matches('.' + className);
+	return el.classList?.contains(className) ?? false;
+}
+
+// Iterative pre-order walk over descendants of root, skipping <template> contents.
+export function walkElements(
+	root: Document | Element,
+	visit: (el: Element, tagLower: string) => 'skip' | 'stop' | void
+): void {
+	if (root.nodeType === 1 && asciiLower((root as Element).tagName) === 'template') return;
+	let cur: Element | null = root.firstElementChild;
+	while (cur) {
+		const tagLower = asciiLower(cur.tagName);
+		const action = visit(cur, tagLower);
+		if (action === 'stop') return;
+		if (action !== 'skip' && tagLower !== 'template' && cur.firstElementChild) {
+			cur = cur.firstElementChild;
+			continue;
+		}
+		while (cur) {
+			const next = cur.nextElementSibling;
+			if (next) {
+				cur = next;
+				break;
+			}
+			const parent = cur.parentNode;
+			if (!parent || parent === root || parent.nodeType !== 1) {
+				cur = null;
+				break;
+			}
+			cur = parent as Element;
+		}
+	}
+}
+
+export function getElementsByTag(root: Document | Element, tagLower: string): Element[] {
+	const out: Element[] = [];
+	walkElements(root, (el, tag) => {
+		if (tag === tagLower) out.push(el);
+	});
+	return out;
+}
+
+export function getElementsByTags(root: Document | Element, tags: Set<string>): Element[] {
+	const out: Element[] = [];
+	walkElements(root, (el, tag) => {
+		if (tags.has(tag)) out.push(el);
+	});
+	return out;
+}
+
+export function hasElementWithTag(root: Document | Element, tagLower: string): boolean {
+	let found = false;
+	walkElements(root, (_el, tag) => {
+		if (tag === tagLower) {
+			found = true;
+			return 'stop';
+		}
+	});
+	return found;
 }
