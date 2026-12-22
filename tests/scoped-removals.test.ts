@@ -46,6 +46,23 @@ describe.each(['linkedom', 'jsdom'] as const)('scoped removal parity (%s)', dom 
 		expect(normal.contentMarkdown).toBe(debug.contentMarkdown);
 	});
 
+	test('hidden ancestor and hidden mainContent still remove hidden descendants inside mainContent', async () => {
+		const ancestorHtml = `<!doctype html><html><body><div style="display:none"><article><div style="display:none">Hidden note</div><div class="hidden">Hidden popover</div><p>${PROSE_60}</p></article></div></body></html>`;
+		const ancestorNormal = await Defuddle(parse(dom, ancestorHtml), URL, { separateMarkdown: true });
+		const ancestorDebug = await Defuddle(parse(dom, ancestorHtml), URL, { separateMarkdown: true, debug: true });
+		expect(ancestorNormal.contentMarkdown).not.toContain('Hidden note');
+		expect(ancestorNormal.contentMarkdown).not.toContain('Hidden popover');
+		expect(ancestorNormal.contentMarkdown).toContain('word0');
+		expect(ancestorNormal.contentMarkdown).toBe(ancestorDebug.contentMarkdown);
+
+		const selfHtml = `<!doctype html><html><body><article style="display:none"><p style="display:none">Hidden inside</p><p>${PROSE_60}</p></article></body></html>`;
+		const selfNormal = await Defuddle(parse(dom, selfHtml), URL, { separateMarkdown: true });
+		const selfDebug = await Defuddle(parse(dom, selfHtml), URL, { separateMarkdown: true, debug: true });
+		expect(selfNormal.contentMarkdown).not.toContain('Hidden inside');
+		expect(selfNormal.contentMarkdown).toContain('word0');
+		expect(selfNormal.contentMarkdown).toBe(selfDebug.contentMarkdown);
+	});
+
 	test('hidden article preserves adopted external footnote exact-selector descendants', async () => {
 		const html = '<!doctype html><html><body><article style="display:none"><p>Body</p></article><section class="footnotes"><h2>Footnotes</h2><nav>Notes</nav></section></body></html>';
 		const normal = await Defuddle(parse(dom, html), URL, { separateMarkdown: true });
