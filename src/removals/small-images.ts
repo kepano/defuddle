@@ -3,6 +3,7 @@ import { getClassName } from '../utils/dom';
 import { isBase64Placeholder } from '../elements/images';
 import { LOOKS_LIKE_LATEX_RE } from '../elements/math.base';
 
+const MIN_DIMENSION = 33;
 const STYLE_WIDTH_PATTERN = /width\s*:\s*(\d+)/;
 const STYLE_HEIGHT_PATTERN = /height\s*:\s*(\d+)/;
 // Matches width hints in CDN image URLs: ?w=48, &width=48, /w:48/, /width:48/
@@ -35,13 +36,24 @@ export function getElementIdentifier(element: Element): string | null {
 	return null;
 }
 
+function pendingImageDimension(cs: CSSStyleDeclaration, axis: 'width' | 'height'): number {
+	// img.width and img.height round fractional content sizes to whole pixels.
+	const size = cs[axis].endsWith('px') ? parseFloat(cs[axis]) : 0;
+	if (cs.boxSizing !== 'border-box' && size > 0) return size;
+
+	// Only a small pixel cap proves the image is small. Larger limits should
+	// leave the dimension unknown so the srcset fallback can still run.
+	const limit = axis === 'width' ? cs.maxWidth : cs.maxHeight;
+	const max = limit.endsWith('px') ? parseFloat(limit) : 0;
+	return max > 0 && max < MIN_DIMENSION ? max : 0;
+}
+
 // Find small IMG and SVG elements
 export function findSmallImages(doc: Document, debug: boolean): Set<string> {
-	const MIN_DIMENSION = 33;
 	const smallImages = new Set<string>();
 	let processedCount = 0;
 
-	const elements = doc.querySelectorAll('img, svg');
+	const elements = doc.querySelectorAll<HTMLImageElement | SVGSVGElement>('img, svg');
 	const defaultView = doc.defaultView;
 	const isBrowser = typeof window !== 'undefined' && defaultView === window;
 
@@ -70,8 +82,9 @@ export function findSmallImages(doc: Document, debug: boolean): Set<string> {
 		// Use getComputedStyle and getBoundingClientRect only in browser
 		let computedWidth = 0, computedHeight = 0;
 		if (isBrowser) {
+			let cs: CSSStyleDeclaration | undefined;
 			try {
-				const cs = defaultView!.getComputedStyle(element);
+				cs = defaultView!.getComputedStyle(element);
 				computedWidth = parseInt(cs.width) || 0;
 				computedHeight = parseInt(cs.height) || 0;
 			} catch (e) {}
@@ -79,6 +92,17 @@ export function findSmallImages(doc: Document, debug: boolean): Set<string> {
 				const rect = element.getBoundingClientRect();
 				if (rect.width > 0) computedWidth = computedWidth || rect.width;
 				if (rect.height > 0) computedHeight = computedHeight || rect.height;
+
+				// Before an image loads, its box may be just borders. If there's
+				// no box at all (e.g. display: none), retain the CSS dimensions.
+				if ('complete' in element && !element.complete) {
+					if (rect.width > 0 && element.width === 0) {
+						computedWidth = cs ? pendingImageDimension(cs, 'width') : 0;
+					}
+					if (rect.height > 0 && element.height === 0) {
+						computedHeight = cs ? pendingImageDimension(cs, 'height') : 0;
+					}
+				}
 			} catch (e) {}
 		}
 
