@@ -575,7 +575,6 @@ export const PARTIAL_SELECTORS = [
 	'footnoteback',
 	'form-group',
 	'for-you',
-	'frontmatter',
 	'further-reading',
 	'fullbleedheader',
 	
