@@ -242,19 +242,34 @@ export class GitHubExtractor extends BaseExtractor {
 			const content = wrapper.getAttribute('data-snippet-clipboard-copy-content')
 				|| pre.textContent || '';
 
-			const code = this.document.createElement('code');
-			if (lang) {
-				code.setAttribute('class', `language-${lang}`);
-				code.setAttribute('data-lang', lang);
-			}
-			code.textContent = content;
-
-			const newPre = this.document.createElement('pre');
-			newPre.appendChild(code);
-			wrapper.replaceWith(newPre);
+			wrapper.replaceWith(this.createCodeBlock(content, lang));
 		});
 
+		// Code permalink embeds render lines in a table rather than <pre><code>.
+		for (const table of Array.from(cleanBody.querySelectorAll('table.js-file-line-container'))) {
+			const codeCells = Array.from(table.querySelectorAll('td.blob-code'));
+			if (codeCells.length === 0) continue;
+
+			const href = table.closest('.Box')?.querySelector('.Box-header a[href*="/blob/"]')?.getAttribute('href') || '';
+			const lang = href.split(/[?#]/)[0].match(/[^/.]\.([a-z0-9]+)$/i)?.[1].toLowerCase() || '';
+			const content = codeCells.map(cell => (cell.textContent || '').replace(/\u00a0/g, ' ')).join('\n');
+			table.replaceWith(this.createCodeBlock(content, lang));
+		}
+
 		return serializeHTML(cleanBody).trim();
+	}
+
+	private createCodeBlock(content: string, lang: string): Element {
+		const code = this.document.createElement('code');
+		if (lang) {
+			code.setAttribute('class', `language-${lang}`);
+			code.setAttribute('data-lang', lang);
+		}
+		code.textContent = content;
+
+		const pre = this.document.createElement('pre');
+		pre.appendChild(code);
+		return pre;
 	}
 
 	private extractNumber(): string {
