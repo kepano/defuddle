@@ -1,10 +1,16 @@
-// css-select (linkedom) tests every element against every selector in a list.
-// This matches compound selectors (tag, #id, .class, [attr], [attr op "value" i],
-// :not(compound)) in plain JS, indexed by tag, attribute or class. A selector
-// like header:not(:has(img)) runs matches() on that tag only, and the rest
-// (combinators) goes to one querySelectorAll call.
+// Indexed compound-selector matcher used on linkedom HTML documents to avoid per-element css-select scans.
 
 type Test = (el: Element) => boolean;
+
+const LINKEDOM_DOCUMENT = Symbol.for('defuddle.linkedom');
+
+export function markLinkedomDocument(doc: Document): void {
+	(doc as unknown as Record<symbol, boolean>)[LINKEDOM_DOCUMENT] = true;
+}
+
+export function isLinkedomDocument(doc: Document): boolean {
+	return Boolean((doc as unknown as Record<symbol, boolean> | null)?.[LINKEDOM_DOCUMENT]);
+}
 
 export interface SelectorMatcher {
 	tags: Set<string>;
@@ -19,14 +25,19 @@ export interface SelectorMatcher {
 }
 
 const IDENT = /^-?[_a-zA-Z][\w-]*/;
-const ATTRIBUTE = /^\[\s*([\w-]+)\s*(?:([~^$*|]?=)\s*(?:"([^"\\]*)"|'([^'\\]*)'|([\w-]+))\s*([is])?\s*)?\]/;
+const ATTRIBUTE = /^\[\s*([\w-]+)\s*(?:([~^$*|]?=)\s*(?:"([^"\\]*)"|'([^'\\]*)'|([\w-]+))\s*([isIS])?\s*)?\]/;
 const WHITESPACE = /[\t\n\f\r ]+/;
+const ASCII_UPPER = /[A-Z]/g;
 
 // HTML attributes whose values selectors match case-insensitively
 const CASE_INSENSITIVE_ATTRIBUTES = new Set(('accept accept-charset align alink axis bgcolor charset checked clear ' +
 	'codetype color compact declare defer dir direction disabled enctype face frame hreflang http-equiv lang language ' +
 	'link media method multiple nohref noresize noshade nowrap readonly rel rev rules scope scrolling selected shape ' +
 	'target text type valign valuetype vlink').split(' '));
+
+function asciiLower(value: string): string {
+	return value.replace(ASCII_UPPER, c => c.toLowerCase());
+}
 
 function hasClass(el: Element, name: string): boolean {
 	const className = el.getAttribute('class');
@@ -35,10 +46,10 @@ function hasClass(el: Element, name: string): boolean {
 
 function attributeTest(name: string, op: string | undefined, value: string, caseInsensitive: boolean): Test {
 	if (!op) return el => el.hasAttribute(name);
-	const expected = caseInsensitive ? value.toLowerCase() : value;
+	const expected = caseInsensitive ? asciiLower(value) : value;
 	const read = (el: Element) => {
 		const actual = el.getAttribute(name);
-		return actual !== null && caseInsensitive ? actual.toLowerCase() : actual;
+		return actual !== null && caseInsensitive ? asciiLower(actual) : actual;
 	};
 	switch (op) {
 		case '=': return el => read(el) === expected;
@@ -56,8 +67,8 @@ function compileCompound(selector: string): Test | null {
 	let i = 0;
 	const tag = selector.match(IDENT);
 	if (tag) {
-		const name = tag[0].toUpperCase();
-		tests.push(el => el.tagName.toUpperCase() === name);
+		const name = asciiLower(tag[0]);
+		tests.push(el => asciiLower(el.localName) === name);
 		i = tag[0].length;
 	}
 	while (i < selector.length) {
@@ -72,8 +83,9 @@ function compileCompound(selector: string): Test | null {
 			tests.push(el => hasClass(el, name));
 			i += 1 + name.length;
 		} else if (rest[0] === '[' && (m = rest.match(ATTRIBUTE))) {
-			tests.push(attributeTest(m[1], m[2], m[3] ?? m[4] ?? m[5] ?? '',
-				m[6] ? m[6] === 'i' : CASE_INSENSITIVE_ATTRIBUTES.has(m[1])));
+			const attrName = asciiLower(m[1]);
+			const caseInsensitive = m[6] ? asciiLower(m[6]) === 'i' : CASE_INSENSITIVE_ATTRIBUTES.has(attrName);
+			tests.push(attributeTest(attrName, m[2], m[3] ?? m[4] ?? m[5] ?? '', caseInsensitive));
 			i += m[0].length;
 		} else if (rest.startsWith(':not(')) {
 			const end = rest.indexOf(')');
@@ -85,13 +97,13 @@ function compileCompound(selector: string): Test | null {
 			return null;
 		}
 	}
-	return el => tests.every(test => test(el));
+	return tests.length > 0 ? el => tests.every(test => test(el)) : null;
 }
 
 function hasTopLevelCombinator(selector: string): boolean {
 	let outer = selector;
 	while (/\([^()]*\)/.test(outer)) outer = outer.replace(/\([^()]*\)/g, '');
-	return /[\s>+~]/.test(outer);
+	return /[\s>+~,]/.test(outer);
 }
 
 function add(map: Map<string, Test[]>, key: string, test: Test) {
@@ -108,19 +120,19 @@ export function compileSelectors(selectors: string[]): SelectorMatcher {
 	};
 	const fallback: string[] = [];
 	for (const selector of selectors) {
-		if (/^[a-z][\w-]*$/i.test(selector)) { matcher.tags.add(selector.toUpperCase()); continue; }
+		if (/^[a-z][\w-]*$/i.test(selector)) { matcher.tags.add(asciiLower(selector)); continue; }
 		if (/^#[\w-]+$/.test(selector)) { matcher.ids.add(selector.slice(1)); continue; }
 		if (/^\.[\w-]+$/.test(selector)) { matcher.classes.add(selector.slice(1)); continue; }
 		const test = compileCompound(selector);
 		let key: RegExpMatchArray | null;
 		if (!test && (key = selector.match(/^[a-z][\w-]*(?=:)/i)) && !hasTopLevelCombinator(selector)) {
-			const tag = key[0].toUpperCase();
+			const tag = asciiLower(key[0]);
 			const joined = matcher.matchesByTag.get(tag);
 			matcher.matchesByTag.set(tag, joined ? `${joined},${selector}` : selector);
 		}
 		else if (!test) fallback.push(selector);
-		else if ((key = selector.match(/^[a-z][\w-]*/i))) add(matcher.byTag, key[0].toUpperCase(), test);
-		else if ((key = selector.match(/^\[\s*([\w-]+)/))) add(matcher.byAttribute, key[1], test);
+		else if ((key = selector.match(/^[a-z][\w-]*/i))) add(matcher.byTag, asciiLower(key[0]), test);
+		else if ((key = selector.match(/^\[\s*([\w-]+)/))) add(matcher.byAttribute, asciiLower(key[1]), test);
 		else if ((key = selector.match(/^\.([\w-]+)/))) add(matcher.byClass, key[1], test);
 		else fallback.push(selector);
 	}
@@ -129,7 +141,8 @@ export function compileSelectors(selectors: string[]): SelectorMatcher {
 }
 
 function matchesCompiled(matcher: SelectorMatcher, el: Element): boolean {
-	const tag = el.tagName.toUpperCase();
+	// Read localName because linkedom tagName applies Unicode toUpperCase().
+	const tag = asciiLower(el.localName);
 	if (matcher.tags.has(tag)) return true;
 	const id = el.getAttribute('id');
 	if (id && matcher.ids.has(id)) return true;
@@ -148,19 +161,29 @@ function matchesCompiled(matcher: SelectorMatcher, el: Element): boolean {
 	return false;
 }
 
-// Same elements, in the same order, as doc.querySelectorAll(selectors.join(','))
 export function querySelectorList(doc: Document, matcher: SelectorMatcher): Element[] {
-	// Quirks-mode pages match classes and ids case-insensitively in some DOMs
-	if (doc.compatMode === 'BackCompat') {
+	if (!isLinkedomDocument(doc) || (doc.contentType && doc.contentType !== 'text/html')) {
 		return Array.from(doc.querySelectorAll(matcher.selector));
 	}
 	const fallback = matcher.fallback ? new Set(doc.querySelectorAll(matcher.fallback)) : null;
 	const result: Element[] = [];
-	const visit = (el: Element) => {
-		if (fallback?.has(el) || matchesCompiled(matcher, el)) result.push(el);
-		if (el.tagName.toUpperCase() === 'TEMPLATE') return;
-		for (let child = el.firstElementChild; child; child = child.nextElementSibling) visit(child);
-	};
-	if (doc.documentElement) visit(doc.documentElement);
+	let current: Element | null = doc.firstElementChild;
+	while (current) {
+		if (fallback?.has(current) || matchesCompiled(matcher, current)) result.push(current);
+		// Linkedom exposes <template> children to firstElementChild while querySelectorAll skips them.
+		let next: Element | null = current.localName === 'template' ? null : current.firstElementChild;
+		if (!next) {
+			let node: Node | null = current;
+			while (node && node !== doc) {
+				const sibling = (node as Element).nextElementSibling;
+				if (sibling) {
+					next = sibling;
+					break;
+				}
+				node = node.parentNode;
+			}
+		}
+		current = next;
+	}
 	return result;
 }
