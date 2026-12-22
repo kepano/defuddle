@@ -4,23 +4,13 @@ import { hasResponsiveShowClass } from '../utils/dom';
 
 const HIDDEN_STYLE_PATTERN = /(?:^|;\s*)(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0)(?:\s*;|\s*$)/i;
 const WHITESPACE_SPLIT_RE = /\s+/;
+const ASCII_LOWER_RE = /[a-z]/g;
+const MATH_DESCENDANT_SELECTOR = 'math, [data-mathml], .katex-mathml';
 
-function isCssEmpty(el: Element): boolean {
-	for (let node = el.firstChild; node; node = node.nextSibling) {
-		if (node.nodeType === 1) return false;
-		if (node.nodeType === 3 && (node.nodeValue || '').length > 0) return false;
-	}
-	return true;
-}
-
-function isOrContainsMath(el: Element): boolean {
-	if (el.tagName.toUpperCase() === 'MATH' || el.hasAttribute('data-mathml')) return true;
-	const cls = el.getAttribute('class');
-	if (cls && cls.includes('katex-mathml') && el.classList?.contains('katex-mathml')) return true;
-	for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
-		if (isOrContainsMath(child)) return true;
-	}
-	return false;
+function isTemplateElement(el: Element, isXml: boolean): boolean {
+	return isXml
+		? el.tagName === 'template'
+		: el.tagName.replace(ASCII_LOWER_RE, c => c.toUpperCase()) === 'TEMPLATE';
 }
 
 export function removeHiddenElements(doc: Document | Element, debug: boolean, debugRemovals?: DebugRemoval[]) {
@@ -29,7 +19,10 @@ export function removeHiddenElements(doc: Document | Element, debug: boolean, de
 
 	// Only use getComputedStyle in browser environments where it's meaningful.
 	// In JSDOM/linkedom without stylesheets, it's extremely slow and unreliable.
-	const defaultView = ('defaultView' in doc ? doc.defaultView : doc.ownerDocument?.defaultView) ?? null;
+	const isDoc = doc.nodeType === 9;
+	const ownerDoc = (isDoc ? doc : doc.ownerDocument) as Document | null;
+	const isXml = Boolean(ownerDoc?.contentType && ownerDoc.contentType !== 'text/html');
+	const defaultView = ownerDoc?.defaultView ?? null;
 	const isBrowser = typeof window !== 'undefined' && defaultView === window;
 
 	const getHiddenReason = (element: Element): string => {
@@ -61,7 +54,7 @@ export function removeHiddenElements(doc: Document | Element, debug: boolean, de
 				const token = tokens[i];
 				// empty:hidden only hides elements matching :empty.
 				if (token.endsWith(':hidden') && token.split(':').includes('empty') &&
-					!isCssEmpty(element)) continue;
+					!element.matches(':empty')) continue;
 
 				// Match exact "hidden"/"invisible" and variant prefixes like
 				// "sm:hidden", "lg:invisible". Skip Tailwind arbitrary variants
@@ -80,32 +73,30 @@ export function removeHiddenElements(doc: Document | Element, debug: boolean, de
 		return '';
 	};
 
-	// Walk the DOM directly, checking hiddenness before math protection so
-	// visible elements never scan their subtrees for math.
-	const visit = (element: Element): void => {
+	// Check hiddenness before math protection so visible elements skip the math query.
+	const first = isDoc ? (doc as Document).documentElement : doc.firstElementChild;
+	const stack: Element[] = first ? [first] : [];
+	while (stack.length > 0) {
+		const element = stack.pop()!;
+		if (element.nextElementSibling) {
+			stack.push(element.nextElementSibling);
+		}
+
+		let removed = false;
 		const reason = getHiddenReason(element);
 		if (reason) {
-			// Skip elements that contain math — sites like Wikipedia wrap MathML
-			// in display:none spans for accessibility (the visible version is an
-			// image/SVG fallback). We need to preserve these for math extraction.
-			if (!isOrContainsMath(element)) {
+			// Preserve hidden math wrappers (e.g. Wikipedia accessibility spans) for math extraction.
+			if (element.tagName.toLowerCase() !== 'math' &&
+				!element.querySelector(MATH_DESCENDANT_SELECTOR)) {
 				elementsToRemove.set(element, reason);
 				count++;
-				// Outside debug mode, descendants will be removed along with this element.
-				if (!debug) return;
+				removed = true;
 			}
 		}
-		for (let child = element.firstElementChild; child; child = child.nextElementSibling) {
-			visit(child);
-		}
-	};
 
-	if ('documentElement' in doc) {
-		const root = doc.documentElement;
-		if (root) visit(root);
-	} else {
-		for (let child = doc.firstElementChild; child; child = child.nextElementSibling) {
-			visit(child);
+		// Skip template contents (inert in querySelectorAll) and subtrees removed outside debug mode.
+		if ((!removed || debug) && !isTemplateElement(element, isXml) && element.firstElementChild) {
+			stack.push(element.firstElementChild);
 		}
 	}
 
