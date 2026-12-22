@@ -1,4 +1,5 @@
 import { parseHTML } from 'linkedom';
+import { markLinkedomDocument } from './selector-matcher';
 
 /**
  * Parse HTML with linkedom and apply polyfills for missing DOM APIs
@@ -14,6 +15,8 @@ export function parseLinkedomHTML(html: string, url?: string): Document {
 	// document.URL is read-only per spec, but linkedom allows mutation.
 	// This sets the base URL for relative URL resolution and extractor matching.
 	if (url) doc.URL = url;
-	return document as unknown as Document;
+	const result = document as unknown as Document;
+	markLinkedomDocument(result);
+	return result;
 }
 

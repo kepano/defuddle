@@ -21,6 +21,7 @@ import { removeByContentPattern, removeEyebrowLabel } from './removals/content-p
 import { removeMetadataBlock } from './removals/metadata-block';
 import { getComputedStyle, countWords } from './utils';
 import { parseHTML, serializeHTML, decodeHTMLEntities, getClassName, classOrIdSelector, stripUnsafeElements } from './utils/dom';
+import { isLinkedomDocument, markLinkedomDocument } from './utils/selector-matcher';
 
 interface StyleChange {
 	selector: string;
@@ -198,6 +199,7 @@ export class Defuddle {
 			const liveDoc = this.doc;
 			try {
 				const safeDoc = liveDoc.cloneNode(true) as Document;
+				if (isLinkedomDocument(liveDoc)) markLinkedomDocument(safeDoc);
 				this._stripUnsafeElements(safeDoc.body);
 				// So the selector below matches the DOM parseInternal prepares.
 				this._prepareImages(safeDoc.body);
@@ -955,6 +957,7 @@ export class Defuddle {
 			let clone!: Document;
 			profileStep('cloneDocument', () => {
 				clone = this.doc.cloneNode(true) as Document;
+				if (isLinkedomDocument(this.doc)) markLinkedomDocument(clone);
 				// Merge adjacent text nodes that some DOM implementations (e.g. linkedom)
 				// create when parsing HTML entities like &#39;
 				clone.body?.normalize();
