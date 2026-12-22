@@ -1,4 +1,5 @@
 import { isTextNode, isElement, countWords } from '../utils';
+import { asciiLower, isBackCompat } from '../utils/dom';
 
 // Language patterns
 const HIGHLIGHTER_PATTERNS = [
@@ -289,6 +290,20 @@ export const codeBlockRules = [
 			// Cache descendant checks so whitespace between table rows does not
 			// trigger a full parent subtree scan for every row.
 			const parentHasLines = new WeakMap<Element, boolean>();
+			const ownerDoc = el.ownerDocument || doc;
+			const isQuirks = isBackCompat(ownerDoc);
+			const isXml = Boolean(ownerDoc.contentType && /xml/i.test(ownerDoc.contentType));
+			const tagIs = (elem: Element, lower: string): boolean =>
+				isXml ? elem.tagName === lower : asciiLower(elem.tagName) === lower;
+
+			const isCodeLineEl = (elem: Element): boolean => {
+				if (elem.hasAttribute('data-line') || elem.hasAttribute('data-line-number')) return true;
+				const cls = elem.getAttribute('class');
+				if (!cls) return false;
+				if (cls.includes('line') && (tagIs(elem, 'div') || tagIs(elem, 'span'))) return true;
+				if (isQuirks) return elem.matches('.ec-line');
+				return cls.includes('ec-line') && (elem.classList?.contains('ec-line') ?? false);
+			};
 
 			// Recursively extract text content while preserving structure
 			const extractStructuredText = (element: Node): string => {
@@ -311,10 +326,15 @@ export const codeBlockRules = [
 				
 				let text = '';
 				if (isElement(element)) {
+					const cls = element.getAttribute('class') || '';
 					// Verso hover tooltips duplicate inferred types/messages;
 					// keep the visible code token stream only.
-					if (element.matches('.hover-info, .hover-container')) {
-						return '';
+					if (cls) {
+						if (isQuirks) {
+							if (element.matches('.hover-info, .hover-container')) return '';
+						} else if (cls.includes('hover-') && (element.classList.contains('hover-info') || element.classList.contains('hover-container'))) {
+							return '';
+						}
 					}
 
 					// Skip UI chrome injected into <code> elements (e.g. rehype-pretty-copy
@@ -328,34 +348,31 @@ export const codeBlockRules = [
 					// `<span class="line">CODE</span><br>`) — the line span already appended '\n'.
 					if (element.tagName === 'BR') {
 						const prev = element.previousElementSibling;
-						if (prev && prev.matches('div[class*="line"], span[class*="line"], .ec-line, [data-line-number], [data-line]')) {
+						if (prev && isCodeLineEl(prev)) {
 							return '';
 						}
 						return '\n';
 					}
 
-					// Hugo/Chroma line-number spans (<span class="lnt">1\n</span>) live in a
-					// separate table column from the code; skip them entirely.
-					if (element.matches('span.lnt')) {
-						return '';
-					}
-
-					// Pygments inline line number spans (<span class="lineno">1</span>)
-					// are interspersed directly in the code content; skip them.
-					if (element.matches('span.lineno')) {
-						return '';
-					}
-
-					// react-syntax-highlighter inline line number spans are interspersed
-					// directly in the code content; skip them.
-					if (element.matches('.react-syntax-highlighter-line-number')) {
-						return '';
-					}
-
-					// Rouge (Jekyll) line-number gutter lives in a separate table cell;
-					// skip it so only the code column is extracted.
-					if (element.matches('.rouge-gutter')) {
-						return '';
+					if (cls) {
+						if (isQuirks) {
+							if (element.matches('span.lnt, span.lineno, .react-syntax-highlighter-line-number, .rouge-gutter')) {
+								return '';
+							}
+						} else {
+							if (tagIs(element, 'span') && (
+								(cls.includes('lnt') && element.classList.contains('lnt')) ||
+								(cls.includes('lineno') && element.classList.contains('lineno'))
+							)) {
+								return '';
+							}
+							if (cls.includes('react-syntax-highlighter-line-number') && element.classList.contains('react-syntax-highlighter-line-number')) {
+								return '';
+							}
+							if (cls.includes('rouge-gutter') && element.classList.contains('rouge-gutter')) {
+								return '';
+							}
+						}
 					}
 
 					// Two-child div/span where the first child is all-digits (line number gutter).
@@ -373,7 +390,7 @@ export const codeBlockRules = [
 					// Handle common line-based code formats
 					// This covers various syntax highlighter implementations that use
 					// divs or spans to represent individual lines
-					if (element.matches('div[class*="line"], span[class*="line"], .ec-line, [data-line-number], [data-line]')) {
+					if (isCodeLineEl(element)) {
 						// Try to find the actual code content in common structures:
 						// 1. A dedicated code container
 						const codeContainer = element.querySelector('.code:not(.token), .content:not(.token), [class*="code-"], [class*="content-"]');
@@ -395,9 +412,9 @@ export const codeBlockRules = [
 						return (element.textContent || '').replace(/\n$/, '') + '\n';
 					}
 					
-					element.childNodes.forEach(child => {
+					for (let child = element.firstChild; child; child = child.nextSibling) {
 						text += extractStructuredText(child);
-					});
+					}
 				}
 				return text;
 			};

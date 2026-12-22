@@ -27,6 +27,8 @@ export function serializeHTML(el: { innerHTML: string }): string {
  * Uses a <textarea> element which is safe for entity decoding.
  */
 export function decodeHTMLEntities(doc: Document, text: string): string {
+	// Skip textarea round-trip when no entity, CR, NUL, or markup can alter the value.
+	if (!text || !/[&\r\0<]/.test(text)) return text;
 	const textarea = doc.createElement('textarea');
 	textarea.innerHTML = text;
 	return textarea.value;
@@ -85,21 +87,13 @@ const UNSAFE_ELEMENT_TAGS = new Set([
 	'ANIMATE', 'SET', 'ANIMATEMOTION', 'ANIMATETRANSFORM', 'ANIMATECOLOR', 'DISCARD'
 ]);
 
-// Keep iframes for embeds and math scripts for LaTeX.
-// Styles can load remote resources; SMIL can change sanitized URLs.
-// Templates hide content from descendant traversal.
-const UNSAFE_ELEMENT_SELECTOR =
-	'script:not([type^="math/"]), style, noscript, template, frame, frameset, object, embed, applet, base, ' +
-	'animate, set, animatemotion, animatetransform, animatecolor, discard, ' +
-	'animateMotion, animateTransform, animateColor, math title';
-
 const URL_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
 
-function isUnsafeElement(el: Element): boolean {
+function isUnsafeElement(el: Element, inMath?: boolean): boolean {
 	const tag = el.tagName.toUpperCase();
 	if (tag === 'SCRIPT') return !(el.getAttribute('type') || '').toLowerCase().startsWith('math/');
 	// linkedom writes title text unescaped, but browsers parse it as markup inside math.
-	if (tag === 'TITLE') return !!el.closest('math');
+	if (tag === 'TITLE') return inMath !== undefined ? inMath : !!el.closest('math');
 	return UNSAFE_ELEMENT_TAGS.has(tag);
 }
 
@@ -112,32 +106,68 @@ function neutralizeUnsafeElement(el: Element): void {
 	}
 }
 
-/** Returns true if the root is unsafe and must not be serialized. */
-export function stripUnsafeElements(root: Element): boolean {
-	// querySelectorAll excludes the root.
-	const unsafeRoot = isUnsafeElement(root);
-	if (unsafeRoot) {
-		neutralizeUnsafeElement(root);
-	}
-
-	for (const el of Array.from(root.querySelectorAll(UNSAFE_ELEMENT_SELECTOR))) {
-		el.parentNode?.removeChild(el);
-	}
-
-	for (const el of [root, ...Array.from(root.querySelectorAll('*'))]) {
-		for (const attr of Array.from(el.attributes)) {
-			const name = attr.name.toLowerCase();
-			if (name.startsWith('on') || name === 'srcdoc') {
-				el.removeAttribute(attr.name);
-			} else if (URL_ATTRIBUTES.has(name)) {
-				// SVG data URLs can run scripts in iframes.
-				const allowInlineImage = !(name === 'src' && el.tagName.toUpperCase() === 'IFRAME');
-				if (isDangerousUrl(attr.value, allowInlineImage)) {
-					el.removeAttribute(attr.name);
-				}
+function stripUnsafeAttributes(el: Element): void {
+	const attrs = el.attributes;
+	if (attrs.length === 0) return;
+	let toRemove: string[] | null = null;
+	for (let i = 0; i < attrs.length; i++) {
+		const attr = attrs[i];
+		const name = attr.name.toLowerCase();
+		if (name.startsWith('on') || name === 'srcdoc') {
+			if (!toRemove) toRemove = [];
+			toRemove.push(attr.name);
+		} else if (URL_ATTRIBUTES.has(name)) {
+			// SVG data URLs can run scripts in iframes.
+			const allowInlineImage = !(name === 'src' && el.tagName.toUpperCase() === 'IFRAME');
+			if (isDangerousUrl(attr.value, allowInlineImage)) {
+				if (!toRemove) toRemove = [];
+				toRemove.push(attr.name);
 			}
 		}
 	}
+	if (toRemove) {
+		for (let i = 0; i < toRemove.length; i++) {
+			el.removeAttribute(toRemove[i]);
+		}
+	}
+}
+
+/** Returns true if the root is unsafe and must not be serialized. */
+export function stripUnsafeElements(root: Element): boolean {
+	const unsafeRoot = isUnsafeElement(root);
+	if (unsafeRoot) {
+		neutralizeUnsafeElement(root);
+	} else {
+		stripUnsafeAttributes(root);
+	}
+
+	let rootInMath = root.tagName.toUpperCase() === 'MATH';
+	if (!rootInMath) {
+		for (let cur = root.parentElement; cur; cur = cur.parentElement) {
+			if (cur.tagName.toUpperCase() === 'MATH') {
+				rootInMath = true;
+				break;
+			}
+		}
+	}
+
+	const walk = (parent: Element, inMath: boolean): void => {
+		let child = parent.firstElementChild;
+		while (child) {
+			const next = child.nextElementSibling;
+			if (isUnsafeElement(child, inMath)) {
+				child.parentNode?.removeChild(child);
+			} else {
+				stripUnsafeAttributes(child);
+				if (child.firstElementChild) {
+					walk(child, inMath || child.tagName.toUpperCase() === 'MATH');
+				}
+			}
+			child = next;
+		}
+	};
+
+	walk(root, rootInMath);
 
 	return unsafeRoot;
 }
@@ -218,4 +248,78 @@ export function classOrIdSelector(attribute: 'class' | 'id', value: string): str
 	const escaped = value.replace(/["\\]/g, '\\$&')
 		.replace(/[\x01-\x1f\x7f]/g, char => `\\${char.charCodeAt(0).toString(16)} `);
 	return `[${attribute}${attribute === 'class' ? '~' : ''}="${escaped}"]`;
+}
+
+// ASCII-only lowercasing matches HTML selector case folding without Unicode folding.
+export function asciiLower(s: string): string {
+	return s.replace(/[A-Z]/g, c => c.toLowerCase());
+}
+
+export function isBackCompat(node: Document | Element): boolean {
+	const doc = node.nodeType === 9 ? (node as Document) : node.ownerDocument;
+	return doc?.compatMode === 'BackCompat';
+}
+
+export function matchesClass(el: Element, className: string): boolean {
+	if (!el.getAttribute('class')) return false;
+	if (isBackCompat(el)) return el.matches('.' + className);
+	return el.classList?.contains(className) ?? false;
+}
+
+// Iterative pre-order walk over descendants of root, skipping <template> contents.
+export function walkElements(
+	root: Document | Element,
+	visit: (el: Element, tagLower: string) => 'skip' | 'stop' | void
+): void {
+	if (root.nodeType === 1 && asciiLower((root as Element).tagName) === 'template') return;
+	let cur: Element | null = root.firstElementChild;
+	while (cur) {
+		const tagLower = asciiLower(cur.tagName);
+		const action = visit(cur, tagLower);
+		if (action === 'stop') return;
+		if (action !== 'skip' && tagLower !== 'template' && cur.firstElementChild) {
+			cur = cur.firstElementChild;
+			continue;
+		}
+		while (cur) {
+			const next = cur.nextElementSibling;
+			if (next) {
+				cur = next;
+				break;
+			}
+			const parent = cur.parentNode;
+			if (!parent || parent === root || parent.nodeType !== 1) {
+				cur = null;
+				break;
+			}
+			cur = parent as Element;
+		}
+	}
+}
+
+export function getElementsByTag(root: Document | Element, tagLower: string): Element[] {
+	const out: Element[] = [];
+	walkElements(root, (el, tag) => {
+		if (tag === tagLower) out.push(el);
+	});
+	return out;
+}
+
+export function getElementsByTags(root: Document | Element, tags: Set<string>): Element[] {
+	const out: Element[] = [];
+	walkElements(root, (el, tag) => {
+		if (tags.has(tag)) out.push(el);
+	});
+	return out;
+}
+
+export function hasElementWithTag(root: Document | Element, tagLower: string): boolean {
+	let found = false;
+	walkElements(root, (_el, tag) => {
+		if (tag === tagLower) {
+			found = true;
+			return 'stop';
+		}
+	});
+	return found;
 }
