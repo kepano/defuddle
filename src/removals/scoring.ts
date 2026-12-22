@@ -407,6 +407,11 @@ export class ContentScorer {
 			return false;
 		}
 
+		// Keep wrappers around embedded tweets whose status link otherwise trips socialProfilePattern.
+		if (element.querySelector('blockquote.twitter-tweet')) {
+			return true;
+		}
+
 		// Small elements containing social media profile links are likely
 		// author bios or social widgets, not article content.
 		if (words < 80) {

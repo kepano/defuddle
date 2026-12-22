@@ -159,6 +159,10 @@ The interface of LiquidText with transpointing between sections of text
 
 [Azlen Elza](https://azlen.me/) managed to craft up this crazy demo inside of their Roam Research database.
 
+> "parallel pages, visibly connected" [pic.twitter.com/JyhsFHz67H](https://t.co/JyhsFHz67H)
+> 
+> — Azlen (@azlenelza) [June 15, 2020](https://twitter.com/azlenelza/status/1272600877493137408?ref_src=twsrc%5Etfw)
+
 ### 4\. Transclusion
 
 - [Transclusion and Transcopyright Dreams](https://maggieappleton.com-xanadu-patterns/transcopyright-dreams)
