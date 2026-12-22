@@ -2,6 +2,7 @@ import { BaseExtractor } from './_base';
 import { ConversationMessage, ConversationMetadata, Footnote, ExtractorResult } from '../types/extractors';
 import { Defuddle } from '../defuddle';
 import { parseHTML, escapeHtml } from '../utils/dom';
+import { isLinkedomDocument, markLinkedomDocument } from '../utils/selector-matcher';
 
 export abstract class ConversationExtractor extends BaseExtractor {
 	protected abstract extractMessages(): ConversationMessage[];
@@ -18,6 +19,7 @@ export abstract class ConversationExtractor extends BaseExtractor {
 
 		// Create a temporary document to run Defuddle on our content
 		const tempDoc = this.createTemporaryDocument();
+		if (isLinkedomDocument(this.document)) markLinkedomDocument(tempDoc);
 		const container = tempDoc.createElement('article');
 		container.appendChild(parseHTML(tempDoc, rawContentHtml));
 		tempDoc.body.appendChild(container);

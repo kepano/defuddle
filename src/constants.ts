@@ -334,8 +334,6 @@ export const EXACT_SELECTORS = [
 	'[data-testid="issue-metadata-sticky"]', // GitHub
 ];
 
-export const EXACT_SELECTORS_JOINED = EXACT_SELECTORS.join(',');
-
 // Attributes to test against for partial matches
 export const TEST_ATTRIBUTES = [
 	'class',
