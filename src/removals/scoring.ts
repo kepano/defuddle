@@ -7,45 +7,88 @@ const BLOCK_ELEMENTS_UPPER = new Set(BLOCK_ELEMENTS.map(t => t.toUpperCase()));
 const CONTENT_PROTECTED_TAGS = new Set(['PRE', 'TABLE', 'FIGURE', 'PICTURE']);
 const HEADING_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
 const CONTENT_ROLES = new Set(['article', 'main', 'contentinfo']);
+const FOOTNOTE_LIST_CONTAINER_SELECTORS = 'div.footnote, div.footnotes, section.footnotes';
+const ASCII_LOWER_RE = /[a-z]/g;
+const ASCII_UPPER_RE = /[A-Z]/;
 
-function collectFootnoteListElements(root: Element, footnoteListSet: Set<Element>, footnoteListAncestors: Set<Element>): void {
-	const lists = Array.from(root.querySelectorAll(FOOTNOTE_LIST_SELECTORS));
-	if (root.matches(FOOTNOTE_LIST_SELECTORS)) lists.unshift(root);
-	for (const el of lists) {
-		footnoteListSet.add(el);
-		for (let cur: Element | null = el; cur && !footnoteListAncestors.has(cur); cur = cur.parentElement) {
-			footnoteListAncestors.add(cur);
-		}
-	}
+function toAsciiUpper(s: string): string {
+	return s.replace(ASCII_LOWER_RE, c => c.toUpperCase());
 }
 
-function hasDescendantTag(root: Element, tags: Set<string>): boolean {
-	for (let child = root.firstElementChild; child; child = child.nextElementSibling) {
-		if (tags.has(child.tagName.toUpperCase()) || hasDescendantTag(child, tags)) {
-			return true;
+function isXmlDocument(doc: Document | Element): boolean {
+	const ownerDoc = (doc.nodeType === 9 ? doc : doc.ownerDocument) as Document | null;
+	return Boolean(ownerDoc?.contentType && ownerDoc.contentType !== 'text/html');
+}
+
+function selectorTag(el: Element, isXml: boolean): string {
+	const tag = el.tagName;
+	return isXml ? (ASCII_UPPER_RE.test(tag) ? '' : toAsciiUpper(tag)) : toAsciiUpper(tag);
+}
+
+function collectFootnoteListElements(
+	root: Document | Element,
+	isDoc: boolean,
+	footnoteListSet: Set<Element>,
+	footnoteListAncestors: Set<Element>
+): void {
+	try {
+		const lists = root.querySelectorAll(FOOTNOTE_LIST_SELECTORS);
+		for (let i = 0; i < lists.length; i++) {
+			const el = lists[i];
+			footnoteListSet.add(el);
+			for (let cur = el.parentElement; cur && !footnoteListAncestors.has(cur); cur = cur.parentElement) {
+				footnoteListAncestors.add(cur);
+			}
+		}
+		if (!isDoc && (root as Element).closest(FOOTNOTE_LIST_CONTAINER_SELECTORS)) {
+			const ols = root.querySelectorAll('ol');
+			for (let i = 0; i < ols.length; i++) {
+				footnoteListSet.add(ols[i]);
+			}
+		}
+	} catch (e) {}
+}
+
+function hasDescendantTag(root: Element, tags: Set<string>, isXml: boolean): boolean {
+	const stack: Element[] = root.firstElementChild ? [root.firstElementChild] : [];
+	while (stack.length > 0) {
+		const el = stack.pop()!;
+		if (el.nextElementSibling) stack.push(el.nextElementSibling);
+		const tag = selectorTag(el, isXml);
+		if (tags.has(tag)) return true;
+		if (tag !== 'TEMPLATE' && el.firstElementChild) {
+			stack.push(el.firstElementChild);
 		}
 	}
 	return false;
 }
 
-function findFirstHeading(root: Element): Element | null {
-	for (let child = root.firstElementChild; child; child = child.nextElementSibling) {
-		if (HEADING_TAGS.has(child.tagName.toUpperCase())) return child;
-		if (child.firstElementChild) {
-			const found = findFirstHeading(child);
-			if (found) return found;
+function findFirstHeading(root: Element, isXml: boolean): Element | null {
+	const stack: Element[] = root.firstElementChild ? [root.firstElementChild] : [];
+	while (stack.length > 0) {
+		const el = stack.pop()!;
+		if (el.nextElementSibling) stack.push(el.nextElementSibling);
+		const tag = selectorTag(el, isXml);
+		if (HEADING_TAGS.has(tag)) return el;
+		if (tag !== 'TEMPLATE' && el.firstElementChild) {
+			stack.push(el.firstElementChild);
 		}
 	}
 	return null;
 }
 
-function collectHeadings(root: Element, out: Element[] = []): Element[] {
-	for (let child = root.firstElementChild; child; child = child.nextElementSibling) {
-		if (HEADING_TAGS.has(child.tagName.toUpperCase())) {
-			out.push(child);
+function collectHeadings(root: Element, isXml: boolean): Element[] {
+	const out: Element[] = [];
+	const stack: Element[] = root.firstElementChild ? [root.firstElementChild] : [];
+	while (stack.length > 0) {
+		const el = stack.pop()!;
+		if (el.nextElementSibling) stack.push(el.nextElementSibling);
+		const tag = selectorTag(el, isXml);
+		if (HEADING_TAGS.has(tag)) {
+			out.push(el);
 		}
-		if (child.firstElementChild) {
-			collectHeadings(child, out);
+		if (tag !== 'TEMPLATE' && el.firstElementChild) {
+			stack.push(el.firstElementChild);
 		}
 	}
 	return out;
@@ -235,12 +278,12 @@ export class ContentScorer {
 
 		// Check for footnotes/references
 		const hasFootnotes = footnoteContext
-			? footnoteContext.footnoteRefAncestors.has(element)
+			? footnoteContext.footnoteRefAncestors.has(element) && Boolean(element.querySelector(FOOTNOTE_INLINE_REFERENCES))
 			: Boolean(element.querySelector(FOOTNOTE_INLINE_REFERENCES));
 		if (hasFootnotes) score += 10;
 
 		const hasFootnotesList = footnoteContext
-			? footnoteContext.footnoteListAncestors.has(element)
+			? footnoteContext.footnoteListAncestors.has(element) && Boolean(element.querySelector(FOOTNOTE_LIST_SELECTORS))
 			: Boolean(element.querySelector(FOOTNOTE_LIST_SELECTORS));
 		if (hasFootnotesList) score += 10;
 
@@ -324,75 +367,72 @@ export class ContentScorer {
 			}
 		}
 
-		// Precompute footnote list containers and their ancestors once
-		const footnoteListSet = new Set<Element>();
-		const footnoteListAncestors = new Set<Element>();
-		const isDoc = 'documentElement' in doc;
-		const root = isDoc ? doc.documentElement : doc;
-		if (root) {
-			collectFootnoteListElements(root, footnoteListSet, footnoteListAncestors);
+		const isDoc = doc.nodeType === 9;
+		const isXml = isXmlDocument(doc);
+		let rootProtected = false;
+		if (!isDoc) {
+			const root = doc as Element;
+			for (let cur: Element | null = root; cur; cur = cur.parentElement) {
+				const t = selectorTag(cur, isXml);
+				if (t === 'PRE' || t === 'TD' || t === 'TH' || cur.hasAttribute('data-defuddle')) {
+					rootProtected = true;
+					break;
+				}
+			}
+			if (!rootProtected) {
+				try {
+					if (root.closest(FOOTNOTE_LIST_SELECTORS)) {
+						rootProtected = true;
+					}
+				} catch (e) {}
+			}
 		}
 
-		// Single-pass pre-order walk tracking ancestor context instead of
-		// querySelectorAll(BLOCK_ELEMENTS_SELECTOR) + 3 closest() calls per block.
-		const visit = (
-			el: Element,
-			inPre: boolean,
-			inDefuddle: boolean,
-			inTableCell: boolean,
-			inFootnoteList: boolean
-		): void => {
-			const tag = el.tagName.toUpperCase();
-			const selfOrAncPre = inPre || tag === 'PRE';
-			if (selfOrAncPre) return;
+		if (!rootProtected) {
+			// Precompute footnote list containers and their ancestors once
+			const footnoteListSet = new Set<Element>();
+			const footnoteListAncestors = new Set<Element>();
+			collectFootnoteListElements(doc, isDoc, footnoteListSet, footnoteListAncestors);
 
-			const selfOrAncDefuddle = inDefuddle || el.hasAttribute('data-defuddle');
-			if (selfOrAncDefuddle) return;
-
-			const selfOrAncTableCell = inTableCell || tag === 'TD' || tag === 'TH';
-			if (selfOrAncTableCell) return;
-
-			const selfOrAncFootnote = inFootnoteList || footnoteListSet.has(el);
-			if (selfOrAncFootnote) return;
-
-			let removed = false;
-			if (
-				BLOCK_ELEMENTS_UPPER.has(tag) &&
-				!mainAncestors.has(el) &&
-				!footnoteListAncestors.has(el)
-			) {
-				const score = ContentScorer.evaluateBlockForRemoval(el);
-				if (score < 0) {
-					elementsToRemove.set(el, score);
-					removed = true;
+			const first = isDoc ? (doc as Document).documentElement : doc.firstElementChild;
+			const stack: Element[] = first ? [first] : [];
+			while (stack.length > 0) {
+				const el = stack.pop()!;
+				if (el.nextElementSibling) {
+					stack.push(el.nextElementSibling);
 				}
-			}
 
-			// Outside debug mode, descendants of a removed element are removed with it.
-			if ((removed && !debug) || tag === 'TEMPLATE') return;
-
-			for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
-				visit(child, selfOrAncPre, selfOrAncDefuddle, selfOrAncTableCell, selfOrAncFootnote);
-			}
-		};
-
-		if (root) {
-			if (isDoc) {
-				visit(root, false, false, false, false);
-			} else {
-				let rootInPre = false;
-				let rootInDefuddle = false;
-				let rootInTableCell = false;
-				for (let cur: Element | null = root; cur; cur = cur.parentElement) {
-					const t = cur.tagName.toUpperCase();
-					if (t === 'PRE') rootInPre = true;
-					if (t === 'TD' || t === 'TH') rootInTableCell = true;
-					if (cur.hasAttribute('data-defuddle')) rootInDefuddle = true;
+				const tag = selectorTag(el, isXml);
+				if (
+					tag === 'PRE' ||
+					tag === 'TD' ||
+					tag === 'TH' ||
+					el.hasAttribute('data-defuddle') ||
+					footnoteListSet.has(el)
+				) {
+					continue;
 				}
-				if (!rootInPre && !rootInDefuddle && !rootInTableCell && !footnoteListSet.has(root)) {
-					for (let child = root.firstElementChild; child; child = child.nextElementSibling) {
-						visit(child, false, false, false, false);
+
+				let removed = false;
+				if (BLOCK_ELEMENTS_UPPER.has(tag) && !mainAncestors.has(el)) {
+					let containsFootnoteList = false;
+					if (footnoteListAncestors.has(el)) {
+						try {
+							containsFootnoteList = Boolean(el.querySelector(FOOTNOTE_LIST_SELECTORS));
+						} catch (e) {}
 					}
+					if (!containsFootnoteList) {
+						const score = ContentScorer.evaluateBlockForRemoval(el, isXml);
+						if (score < 0) {
+							elementsToRemove.set(el, score);
+							removed = true;
+						}
+					}
+				}
+
+				// Skip template contents (inert in querySelectorAll) and subtrees removed outside debug mode.
+				if ((!removed || debug) && tag !== 'TEMPLATE' && el.firstElementChild) {
+					stack.push(el.firstElementChild);
 				}
 			}
 		}
@@ -421,7 +461,7 @@ export class ContentScorer {
 	 * word count, heading collection, link list, social check, and card-grid check.
 	 * Returns 0 when the element should be kept, or a negative score when removable.
 	 */
-	private static evaluateBlockForRemoval(element: Element): number {
+	private static evaluateBlockForRemoval(element: Element, isXml: boolean): number {
 		// Check if the element has a role that indicates content
 		const role = element.getAttribute('role');
 		if (role && CONTENT_ROLES.has(role)) {
@@ -439,7 +479,7 @@ export class ContentScorer {
 		}
 
 		// Elements containing code blocks, tables, or figures are likely content
-		if (hasDescendantTag(element, CONTENT_PROTECTED_TAGS)) {
+		if (hasDescendantTag(element, CONTENT_PROTECTED_TAGS, isXml)) {
 			return 0;
 		}
 
@@ -452,8 +492,8 @@ export class ContentScorer {
 		}
 
 		// Heading wrapper check: stop at the first heading; only collect all headings when words < 1000.
-		const headings = words < 1000 ? collectHeadings(element) : null;
-		const firstHeading = headings ? (headings[0] ?? null) : findFirstHeading(element);
+		const headings = words < 1000 ? collectHeadings(element, isXml) : null;
+		const firstHeading = headings ? (headings[0] ?? null) : findFirstHeading(element, isXml);
 		if (firstHeading) {
 			const headingText = (firstHeading.textContent || '').trim();
 			if (headingText && headingText === text.trim()) {
@@ -471,9 +511,7 @@ export class ContentScorer {
 			return linkElements;
 		};
 
-		let likelyContent = false;
 		let rejectedByNavHeading = false;
-
 		if (headings && headings.length > 0) {
 			let hasNavigationHeading = false;
 			let hasTitleHeading = false;
@@ -481,7 +519,7 @@ export class ContentScorer {
 				const headingText = (headings[i].textContent || '').toLowerCase().trim();
 				if (navigationHeadingPattern.test(headingText)) {
 					hasNavigationHeading = true;
-				} else if (headingText && headings[i].tagName.toUpperCase() === 'H1') {
+				} else if (headingText && toAsciiUpper(headings[i].tagName) === 'H1') {
 					hasTitleHeading = true;
 				}
 			}
@@ -502,46 +540,34 @@ export class ContentScorer {
 			}
 		}
 
-		let cardGrid: boolean | undefined;
-		let hasSocialProfile: boolean | undefined;
+		const cardGrid = headings ? ContentScorer.isCardGrid(element, words, headings) : false;
 
-		if (!rejectedByNavHeading) {
-			cardGrid = headings ? ContentScorer.isCardGrid(element, words, headings) : false;
-			if (!cardGrid) {
-				if (words < 80) {
-					const links = getLinks();
-					hasSocialProfile = false;
-					for (let i = 0; i < links.length; i++) {
-						const href = (links[i].getAttribute('href') || '').toLowerCase();
-						if (socialProfilePattern.test(href)) {
-							hasSocialProfile = true;
-							break;
-						}
-					}
-				}
-				if (!hasSocialProfile) {
-					if (words > 100) {
-						likelyContent = true;
-					} else {
-						const paragraphs = element.getElementsByTagName('p').length;
-						const listItems = element.getElementsByTagName('li').length;
-						const contentBlocks = paragraphs + listItems;
-
-						if ((words > 50 && contentBlocks > 1) || (words > 30 && contentBlocks > 0)) {
-							likelyContent = true;
-						} else if (words >= 10 && /[.?!]/.test(text)) {
-							const linkCount = getLinks().length;
-							if (linkCount / words < 0.1) {
-								likelyContent = true;
-							}
-						}
-					}
+		let hasSocialProfile = false;
+		if (words < 80) {
+			const links = getLinks();
+			for (let i = 0; i < links.length; i++) {
+				const href = (links[i].getAttribute('href') || '').toLowerCase();
+				if (socialProfilePattern.test(href)) {
+					hasSocialProfile = true;
+					break;
 				}
 			}
 		}
 
-		if (likelyContent) {
-			return 0;
+		if (!rejectedByNavHeading && !cardGrid && !hasSocialProfile) {
+			if (words > 100) {
+				return 0;
+			}
+			const paragraphs = element.getElementsByTagName('p').length;
+			const listItems = element.getElementsByTagName('li').length;
+			const contentBlocks = paragraphs + listItems;
+
+			if ((words > 50 && contentBlocks > 1) || (words > 30 && contentBlocks > 0)) {
+				return 0;
+			}
+			if (words >= 10 && /[.?!]/.test(text) && getLinks().length / words < 0.1) {
+				return 0;
+			}
 		}
 
 		// Score as non-content block, reusing already-computed data
@@ -578,20 +604,8 @@ export class ContentScorer {
 			score -= 10;
 		}
 
-		if (words < 80) {
-			if (hasSocialProfile === undefined) {
-				hasSocialProfile = false;
-				for (let i = 0; i < linkCount; i++) {
-					const href = (links[i].getAttribute('href') || '').toLowerCase();
-					if (socialProfilePattern.test(href)) {
-						hasSocialProfile = true;
-						break;
-					}
-				}
-			}
-			if (hasSocialProfile) {
-				score -= 15;
-			}
+		if (hasSocialProfile) {
+			score -= 15;
 		}
 
 		if (words < 15) {
@@ -600,9 +614,6 @@ export class ContentScorer {
 			}
 		}
 
-		if (cardGrid === undefined) {
-			cardGrid = headings ? ContentScorer.isCardGrid(element, words, headings) : false;
-		}
 		if (cardGrid) {
 			score -= 15;
 		}
@@ -625,15 +636,15 @@ export class ContentScorer {
 		let hCount = 0;
 		let headingWordCount = 0;
 		for (let i = 0; i < allHeadings.length; i++) {
-			const t = allHeadings[i].tagName.toUpperCase();
+			const t = toAsciiUpper(allHeadings[i].tagName);
 			if (t === 'H2' || t === 'H3' || t === 'H4') {
 				hCount++;
 			}
 		}
 		if (hCount < 3) return false;
-		if (element.getElementsByTagName('img').length < 2) return false;
+		if (element.querySelectorAll('img').length < 2) return false;
 		for (let i = 0; i < allHeadings.length; i++) {
-			const t = allHeadings[i].tagName.toUpperCase();
+			const t = toAsciiUpper(allHeadings[i].tagName);
 			if (t === 'H2' || t === 'H3' || t === 'H4') {
 				headingWordCount += countWords(allHeadings[i].textContent || '');
 			}

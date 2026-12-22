@@ -38,17 +38,13 @@ function markAncestors(el: Element, set: Set<Element>): void {
 	}
 }
 
-function scanEntryPointsAndFootnotes(doc: Document): {
-	buckets: Element[][];
-	footnoteContext: ScoreFootnoteContext;
-} {
-	const buckets: Element[][] = ENTRY_POINT_ELEMENTS.map(selector => Array.from(doc.querySelectorAll(selector)));
+function collectFootnoteAncestors(doc: Document): ScoreFootnoteContext {
 	const footnoteRefAncestors = new Set<Element>();
 	const footnoteListAncestors = new Set<Element>();
 	doc.querySelectorAll(FOOTNOTE_INLINE_REFERENCES).forEach(el => markAncestors(el, footnoteRefAncestors));
 	doc.querySelectorAll(FOOTNOTE_LIST_SELECTORS).forEach(el => markAncestors(el, footnoteListAncestors));
 
-	return { buckets, footnoteContext: { footnoteRefAncestors, footnoteListAncestors } };
+	return { footnoteRefAncestors, footnoteListAncestors };
 }
 
 const IMAGE_SIZE_WORD = /^(?:large|medium|small|thumb|thumbnail|full|original|scaled|\d+x\d+|\d+x|[wh]\d+|\d+[wh])$/;
@@ -1313,13 +1309,13 @@ export class Defuddle {
 	}
 
 	private findMainContent(doc: Document): Element | null {
-		// Find all potential content containers and footnote ancestor sets in one pass
-		const { buckets, footnoteContext } = scanEntryPointsAndFootnotes(doc);
+		// Find all potential content containers
+		const footnoteContext = collectFootnoteAncestors(doc);
 		const candidates: { element: Element; score: number; selectorIndex: number }[] = [];
 		const elementScores = new Map<Element, number>();
 
-		for (let index = 0; index < buckets.length; index++) {
-			const elements = buckets[index];
+		for (let index = 0; index < ENTRY_POINT_ELEMENTS.length; index++) {
+			const elements = doc.querySelectorAll(ENTRY_POINT_ELEMENTS[index]);
 			if (elements.length === 0) continue;
 			const baseScore = (ENTRY_POINT_ELEMENTS.length - index) * 40;
 			for (let i = 0; i < elements.length; i++) {
