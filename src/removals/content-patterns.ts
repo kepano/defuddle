@@ -199,6 +199,8 @@ function walkUpIsolated(el: Element, mainContent: Element): Element {
 function removeThinPrecedingSection(target: Element, debug: boolean, debugRemovals?: DebugRemoval[]) {
 	const prevSib = target.previousElementSibling;
 	if (!prevSib) return;
+	// Bare body blocks (e.g. a concluding <p>) are prose, not standalone CTA containers.
+	if (!['SECTION', 'DIV', 'ASIDE'].includes(prevSib.tagName)) return;
 	if (countWords(prevSib.textContent || '') >= 50) return;
 	if (prevSib.querySelector(CONTENT_ELEMENT_SELECTOR)) return;
 

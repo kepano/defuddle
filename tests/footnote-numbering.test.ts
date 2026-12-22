@@ -1,4 +1,5 @@
 import { describe, test, expect } from 'vitest';
+import { Defuddle } from '../src/node';
 import { standardizeFootnotes } from '../src/elements/footnotes';
 import { createMarkdownContent } from '../src/markdown';
 import { parseDocument } from './helpers';
@@ -37,5 +38,44 @@ describe('Footnote numbering across styles', () => {
 		`);
 
 		expect(markdown).toBe('Text[^1].\n\n[^1]: Only note');
+	});
+
+	test('keeps a paragraph whose only citation repeats an earlier one before a wrapped See also heading', async () => {
+		const html = `<!DOCTYPE html>
+<html>
+<head><title>Sample Topic - Encyclopedia</title></head>
+<body>
+<main id="content">
+	<div id="mw-content-text">
+		<div class="mw-parser-output">
+			<p>The sample topic has been studied across several decades by independent research teams working on theoretical foundations and practical evaluation methods in laboratory settings.</p>
+			<p>Subsequent surveys documented how the underlying principles scale across larger domains when careful calibration and validation procedures are applied consistently throughout each study.</p>
+			<div class="mw-heading mw-heading2"><h2 id="Applications">Applications</h2></div>
+			<p>Recent work extended the method to modeling dynamic networks under resource constraints.<sup id="cite_ref-Author2020_1-0" class="reference"><a href="#cite_note-Author2020-1"><span class="cite-bracket">[</span>1<span class="cite-bracket">]</span></a></sup></p>
+			<p>In particular, this approach remains effective when standard estimators fail to converge.<sup id="cite_ref-Author2020_1-1" class="reference"><a href="#cite_note-Author2020-1"><span class="cite-bracket">[</span>1<span class="cite-bracket">]</span></a></sup></p>
+			<div class="mw-heading mw-heading2"><h2 id="See_also">See also</h2></div>
+			<ul>
+				<li><a href="/wiki/Related_A">Related A</a></li>
+				<li><a href="/wiki/Related_B">Related B</a></li>
+			</ul>
+			<div class="mw-heading mw-heading2"><h2 id="References">References</h2></div>
+			<div class="reflist">
+				<ol class="references">
+					<li id="cite_note-Author2020-1"><span class="mw-cite-backlink">^ <a href="#cite_ref-Author2020_1-0"><sup>a</sup></a> <a href="#cite_ref-Author2020_1-1"><sup>b</sup></a></span> <span class="reference-text">Author, A. (2020). "Modeling dynamic networks." <i>Example Journal</i>.</span></li>
+				</ol>
+			</div>
+		</div>
+	</div>
+</main>
+</body>
+</html>`;
+
+		const url = 'https://example.org/wiki/Sample_Topic';
+		const result = await Defuddle(parseDocument(html, url), url, { separateMarkdown: true });
+
+		expect(result.contentMarkdown).toContain('Recent work extended the method to modeling dynamic networks under resource constraints.[^1]');
+		expect(result.contentMarkdown).toContain('In particular, this approach remains effective when standard estimators fail to converge.[^1]');
+		expect(result.contentMarkdown).toContain('[^1]: Author, A. (2020). "Modeling dynamic networks." *Example Journal*.');
+		expect(result.contentMarkdown).not.toContain('See also');
 	});
 });
