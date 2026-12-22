@@ -1338,10 +1338,15 @@ export class Defuddle {
 		// same selector — that indicates a listing/portfolio page where the
 		// parent is the real content container.
 		const top = candidates[0];
+		const topWords = countWords(top.element.textContent || '');
 		let best = top;
 		for (let i = 1; i < candidates.length; i++) {
 			const child = candidates[i];
 			const childWords = countWords(child.element.textContent || '');
+			// A child with under 5% of the top candidate's words is a lead or a card, not the article.
+			if (childWords * 20 < topWords) {
+				continue;
+			}
 			if (child.selectorIndex < best.selectorIndex && best.element.contains(child.element) && childWords > 50) {
 				// Count how many candidates share this selector index inside
 				// the top element. Use top (not best) as the stable reference
