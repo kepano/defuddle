@@ -2,61 +2,34 @@ import { DebugRemoval } from '../types';
 import { textPreview, logDebug } from '../utils';
 import { hasResponsiveShowClass } from '../utils/dom';
 
-export function removeHiddenElements(doc: Document | Element, debug: boolean, debugRemovals?: DebugRemoval[]) {
-	let count = 0;
-	const elementsToRemove = new Map<Element, string>();
+const HIDDEN_STYLE_PATTERN = /(?:^|;\s*)(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0)(?:\s*;|\s*$)/i;
 
-	// Check inline styles and CSS class-based hidden patterns.
-	const hiddenStylePattern = /(?:^|;\s*)(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0)(?:\s*;|\s*$)/i;
+function getHiddenReason(element: Element, defaultView: (Window & typeof globalThis) | null, isBrowser: boolean): string | null {
+	let reason: string | null = null;
 
-	// Only use getComputedStyle in browser environments where it's meaningful.
-	// In JSDOM/linkedom without stylesheets, it's extremely slow and unreliable.
-	const defaultView = ('defaultView' in doc ? doc.defaultView : doc.ownerDocument?.defaultView) ?? null;
-	const isBrowser = typeof window !== 'undefined' && defaultView === window;
+	// Check inline style for hidden patterns
+	const style = element.getAttribute('style');
+	if (style && HIDDEN_STYLE_PATTERN.test(style)) {
+		reason = style.includes('display') ? 'display:none' :
+			style.includes('visibility') ? 'visibility:hidden' : 'opacity:0';
+	}
 
-	const allElements = doc.querySelectorAll('*');
-	for (const element of allElements) {
-		// Skip elements that contain math — sites like Wikipedia wrap MathML
-		// in display:none spans for accessibility (the visible version is an
-		// image/SVG fallback). We need to preserve these for math extraction.
-		if (element.querySelector('math, [data-mathml], .katex-mathml') ||
-			element.tagName.toLowerCase() === 'math') {
-			continue;
-		}
+	// Use getComputedStyle only in real browser environments
+	if (!reason && isBrowser) {
+		try {
+			const computedStyle = defaultView!.getComputedStyle(element);
+			if (computedStyle.display === 'none') reason = 'display:none';
+			else if (computedStyle.visibility === 'hidden') reason = 'visibility:hidden';
+			else if (computedStyle.opacity === '0') reason = 'opacity:0';
+		} catch (e) {}
+	}
 
-		// Check inline style for hidden patterns
-		const style = element.getAttribute('style');
-		if (style && hiddenStylePattern.test(style)) {
-			const reason = style.includes('display') ? 'display:none' :
-				style.includes('visibility') ? 'visibility:hidden' : 'opacity:0';
-			elementsToRemove.set(element, reason);
-			count++;
-			continue;
-		}
-
-		// Use getComputedStyle only in real browser environments
-		if (isBrowser) {
-			try {
-				const computedStyle = defaultView!.getComputedStyle(element);
-				let reason = '';
-				if (computedStyle.display === 'none') reason = 'display:none';
-				else if (computedStyle.visibility === 'hidden') reason = 'visibility:hidden';
-				else if (computedStyle.opacity === '0') reason = 'opacity:0';
-				if (reason) {
-					elementsToRemove.set(element, reason);
-					count++;
-					continue;
-				}
-			} catch (e) {}
-		}
-
-		// Detect CSS framework hidden utilities (e.g. Tailwind's "hidden",
-		// "sm:hidden", "not-machine:hidden")
+	// Detect CSS framework hidden utilities (e.g. Tailwind's "hidden",
+	// "sm:hidden", "not-machine:hidden")
+	if (!reason) {
 		const className = element.getAttribute('class') || '';
-		if (className) {
+		if (className && !hasResponsiveShowClass(className)) {
 			const tokens = className.split(/\s+/);
-			if (hasResponsiveShowClass(className)) continue;
-
 			for (const token of tokens) {
 				// empty:hidden only hides elements matching :empty.
 				if (token.endsWith(':hidden') && token.split(':').includes('empty') &&
@@ -71,11 +44,53 @@ export function removeHiddenElements(doc: Document | Element, debug: boolean, de
 					(token.endsWith(':hidden') || token.endsWith(':invisible'));
 
 				if (isExact || isVariant) {
-					elementsToRemove.set(element, `class:${token}`);
-					count++;
+					reason = `class:${token}`;
 					break;
 				}
 			}
+		}
+	}
+
+	if (!reason) return null;
+
+	// Skip elements that contain math — sites like Wikipedia wrap MathML
+	// in display:none spans for accessibility (the visible version is an
+	// image/SVG fallback). We need to preserve these for math extraction.
+	if (element.tagName.toLowerCase() === 'math' ||
+		element.querySelector('math, [data-mathml], .katex-mathml')) {
+		return null;
+	}
+
+	return reason;
+}
+
+export function hasHiddenAncestor(element: Element, doc: Document): boolean {
+	const defaultView = doc.defaultView ?? null;
+	const isBrowser = typeof window !== 'undefined' && defaultView === window;
+	for (let current: Element | null = element; current; current = current.parentElement) {
+		if (getHiddenReason(current, defaultView, isBrowser)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+export function removeHiddenElements(doc: Document | Element, debug: boolean, debugRemovals?: DebugRemoval[]) {
+	let count = 0;
+	const elementsToRemove = new Map<Element, string>();
+
+	// Only use getComputedStyle in browser environments where it's meaningful.
+	// In JSDOM/linkedom without stylesheets, it's extremely slow and unreliable.
+	const ownerDoc = doc.nodeType === 9 ? doc as Document : (doc as Element).ownerDocument;
+	const defaultView = ownerDoc?.defaultView ?? null;
+	const isBrowser = typeof window !== 'undefined' && defaultView === window;
+
+	const allElements = doc.querySelectorAll('*');
+	for (const element of allElements) {
+		const reason = getHiddenReason(element, defaultView, isBrowser);
+		if (reason) {
+			elementsToRemove.set(element, reason);
+			count++;
 		}
 	}
 
