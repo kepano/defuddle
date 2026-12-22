@@ -1,6 +1,5 @@
 // Fails CI if a browser bundle exceeds its gzip budget.
-// Budgets have ~10% headroom over the current size; bump them deliberately
-// in the same PR that grows a bundle, so size regressions are never silent.
+// Raise a budget in the same PR that grows its bundle, so size regressions are never silent.
 import { gzipSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 
