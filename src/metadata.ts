@@ -89,20 +89,22 @@ export class MetadataExtractor {
 	}
 
 	private static getAuthor(doc: Document, schemaOrgData: any, metaTags: MetaTagItem[]): string {
-		let authorsString: string | undefined;
-
-		// Meta tags - typically expect a single string, possibly comma-separated
-		authorsString = this.firstValid([
-			() => this.getMetaContent(metaTags, "name", "sailthru.author"),
-			() => this.getMetaContent(metaTags, "property", "article:author"),
-			() => this.getMetaContent(metaTags, "property", "author"),
-			() => this.getMetaContent(metaTags, "name", "author"),
-			() => this.getMetaContent(metaTags, "name", "byl"),
-			() => this.getMetaContent(metaTags, "name", "authorList"),
-		]);
-		if (authorsString) {
-			const cleaned = this.cleanAuthorString(authorsString);
-			if (cleaned) return cleaned;
+		// Clean each meta source in order so URL-only tags don't hide later ones.
+		const authorMetaSources: Array<[string, string]> = [
+			['name', 'sailthru.author'],
+			['property', 'article:author'],
+			['property', 'author'],
+			['name', 'author'],
+			['name', 'byl'],
+			['name', 'authorList'],
+		];
+		for (const [attr, name] of authorMetaSources) {
+			for (const raw of this.getMetaContents(metaTags, attr, name)) {
+				const cleaned = this.cleanAuthorString(raw);
+				if (cleaned && !this.isPlaceholderValue(cleaned)) {
+					return cleaned;
+				}
+			}
 		}
 
 		// Conventions for research paper meta tags
@@ -111,7 +113,7 @@ export class MetadataExtractor {
 			authorsStrings = this.getMetaContents(metaTags, "property", "dc.creator").filter(s => !this.isPlaceholderValue(s));
 		}
 		if (authorsStrings.length > 0) {
-			authorsString = authorsStrings.map(s => {
+			return authorsStrings.map(s => {
 				if (!s.includes(',')) return s.trim();
 				const parts = /(.*),\s(.*)/.exec(s);
 				if (parts && parts.length === 3) {
@@ -119,7 +121,6 @@ export class MetadataExtractor {
 				}
 				return s.trim();
 			}).join(', ');
-			return authorsString;
 		}
 
 		// 2. Schema.org data - deduplicate if it's a list
@@ -147,9 +148,8 @@ export class MetadataExtractor {
 		if (relAuthorEls.length > 0 && relAuthorEls.length <= 3) {
 			const relNames: string[] = [];
 			relAuthorEls.forEach(el => {
-				const text = this.getVisibleText(el);
-				const lower = text.toLowerCase();
-				if (text && text.length < 100 && lower !== 'author' && lower !== 'authors' && !this.isPlaceholderValue(text)) {
+				const text = this.cleanAuthorName(this.getVisibleText(el));
+				if (text && text.length < 100) {
 					relNames.push(text);
 				}
 			});
@@ -161,9 +161,8 @@ export class MetadataExtractor {
 		const addDomAuthor = (value: string | null | undefined) => {
 			if (!value) return;
 			value.split(',').forEach(namePart => {
-				const cleanedName = namePart.replace(/\s+/g, ' ').trim().replace(/,$/, '').trim();
-				const lowerCleanedName = cleanedName.toLowerCase();
-				if (cleanedName && lowerCleanedName !== 'author' && lowerCleanedName !== 'authors' && !this.isPlaceholderValue(cleanedName)) {
+				const cleanedName = this.cleanAuthorName(namePart);
+				if (cleanedName) {
 					collectedAuthorsFromDOM.push(cleanedName);
 				}
 			});
@@ -277,6 +276,19 @@ export class MetadataExtractor {
 			}
 		}
 		return null;
+	}
+
+	// Reject byline labels and link text that appear inside author elements.
+	private static readonly AUTHOR_LABEL_RE = /^(?:(?:by|written by|posted by|authors?|see full bio|full bio|read more|learn more)$|(?:view (?:all|more) posts|more posts)\b)/i;
+
+	private static cleanAuthorName(s: string): string {
+		let cleaned = s.replace(/\s+/g, ' ').trim();
+		cleaned = cleaned.replace(/^(?:(?:written|posted) by:?|by:?|author:)(?:\s+|$)/i, '');
+		cleaned = cleaned.replace(/\s*[→»|-]+$/, '').trim();
+		if (!cleaned || this.AUTHOR_LABEL_RE.test(cleaned) || this.isPlaceholderValue(cleaned)) {
+			return '';
+		}
+		return cleaned;
 	}
 
 	private static cleanAuthorString(s: string): string {
@@ -676,23 +688,32 @@ export class MetadataExtractor {
 		return (clone.textContent || '').replace(/\s+/g, ' ').trim();
 	}
 
-	// Author cards often wrap name + role + avatar in one element.
-	// Clone once, strip non-visible content, then prefer a short child
-	// over the full (potentially concatenated) text.
+	// Author cards often wrap name, role, and bio in one element.
 	private static getAuthorName(el: Element): string {
+		const contentAttr = el.getAttribute('content');
+		if (contentAttr !== null) {
+			const cleaned = this.cleanAuthorName(contentAttr);
+			if (cleaned) return cleaned;
+		}
+
 		const clone = el.cloneNode(true) as Element;
 		clone.querySelectorAll('script, style, noscript').forEach(s => s.remove());
 		const text = (clone.textContent || '').replace(/\s+/g, ' ').trim();
-		if (!text) return '';
+		if (!text) {
+			const nameContent = el.querySelector('[itemprop="name"][content]')?.getAttribute('content');
+			return nameContent ? this.cleanAuthorName(nameContent) : '';
+		}
 
 		for (const child of clone.querySelectorAll('span, a, p')) {
-			const childText = (child.textContent || '').replace(/\s+/g, ' ').trim();
-			if (childText.length >= 2 && childText.length <= 50 && childText !== text) {
+			const rawChildText = (child.textContent || '').replace(/\s+/g, ' ').trim();
+			if (rawChildText === text) continue;
+			const childText = this.cleanAuthorName(rawChildText);
+			if (childText.length >= 2 && childText.length <= 50) {
 				return childText;
 			}
 		}
 
-		return text.length <= 100 ? text : '';
+		return text.length <= 100 ? this.cleanAuthorName(text) : '';
 	}
 
 	private static getSchemaProperty(schemaOrgData: any, property: string, defaultValue: string = ''): string {
