@@ -1,4 +1,4 @@
-import { parseHTML, getClassName, transferContent } from '../utils/dom';
+import { parseHTML, getClassName, transferContent, asciiLower, matchesClass, walkElements } from '../utils/dom';
 import { isTextNode, isElement } from '../utils';
 
 export interface MathData {
@@ -323,7 +323,7 @@ export const getBasicLatexFromElement = (el: Element): string | null => {
 	}
 
 	// KaTeX formats
-	if (el.classList?.contains('katex')) {
+	if (matchesClass(el, 'katex')) {
 		const katexAnnotation = el.querySelector('.katex-mathml annotation[encoding="application/x-tex"]');
 		if (katexAnnotation?.textContent) {
 			return katexAnnotation.textContent.trim();
@@ -331,9 +331,9 @@ export const getBasicLatexFromElement = (el: Element): string | null => {
 	}
 
 	// MathJax scripts
-	const tagLower = el.tagName.toLowerCase();
+	const tagLower = asciiLower(el.tagName);
 	if (tagLower === 'script') {
-		const scriptType = el.getAttribute('type');
+		const scriptType = asciiLower(el.getAttribute('type') || '');
 		if (scriptType === 'math/tex' || scriptType === 'math/tex; mode=display') {
 			return el.textContent?.trim() || null;
 		}
@@ -341,12 +341,17 @@ export const getBasicLatexFromElement = (el: Element): string | null => {
 
 	// Check for sibling script element
 	if (el.parentElement) {
-		const scripts = el.parentElement.getElementsByTagName('script');
-		for (let i = 0; i < scripts.length; i++) {
-			const t = scripts[i].getAttribute('type');
+		let siblingScript: Element | null = null;
+		walkElements(el.parentElement, (node, tag) => {
+			if (tag !== 'script') return;
+			const t = asciiLower(node.getAttribute('type') || '');
 			if (t === 'math/tex' || t === 'math/tex; mode=display') {
-				return scripts[i].textContent?.trim() || null;
+				siblingScript = node;
+				return 'stop';
 			}
+		});
+		if (siblingScript) {
+			return (siblingScript as Element).textContent?.trim() || null;
 		}
 	}
 
@@ -376,8 +381,7 @@ export const isBlockDisplay = (el: Element): boolean => {
 	// Check container classes (direct ancestor walk avoids css-select compilation)
 	for (let cur: Element | null = el; cur; cur = cur.parentElement) {
 		if (cur.getAttribute('data-display') === 'block') return true;
-		const cls = cur.getAttribute('class');
-		if (cls && (cur.classList.contains('katex-display') || cur.classList.contains('MathJax_Display'))) {
+		if (matchesClass(cur, 'katex-display') || matchesClass(cur, 'MathJax_Display')) {
 			return true;
 		}
 	}
@@ -389,12 +393,12 @@ export const isBlockDisplay = (el: Element): boolean => {
 	}
 
 	// Check specific formats
-	if (el.classList?.contains('mwe-math-fallback-image-display')) {
+	if (matchesClass(el, 'mwe-math-fallback-image-display')) {
 		return true;
 	}
 
 	// Check KaTeX display mode
-	if (el.classList?.contains('katex')) {
+	if (matchesClass(el, 'katex')) {
 		// KaTeX elements are inline by default (katex-display already checked above)
 		return false;
 	}
@@ -405,7 +409,7 @@ export const isBlockDisplay = (el: Element): boolean => {
 	}
 
 	// Check MathJax script display attribute
-	if (el.tagName.toUpperCase() === 'SCRIPT' && el.getAttribute('type') === 'math/tex; mode=display') {
+	if (asciiLower(el.tagName) === 'script' && asciiLower(el.getAttribute('type') || '') === 'math/tex; mode=display') {
 		return true;
 	}
 
@@ -519,19 +523,25 @@ function decodeLatex(raw: string): string | null {
  * pages that are known to use a math rendering library.
  */
 function hasMathLibrary(doc: Document): boolean {
-	const scripts = doc.getElementsByTagName('script');
-	for (let i = 0; i < scripts.length; i++) {
-		const s = scripts[i];
+	let found = false;
+	walkElements(doc, (s, tag) => {
+		if (tag !== 'script') return;
 		const src = s.getAttribute('src');
 		if (src !== null) {
 			const lower = src.toLowerCase();
-			if (lower.includes('mathjax') || lower.includes('katex')) return true;
+			if (lower.includes('mathjax') || lower.includes('katex')) {
+				found = true;
+				return 'stop';
+			}
 		} else {
 			const text = s.textContent || '';
-			if (/MathJax\s*[.=]/.test(text) || /katex/i.test(text)) return true;
+			if (/MathJax\s*[.=]/.test(text) || /katex/i.test(text)) {
+				found = true;
+				return 'stop';
+			}
 		}
-	}
-	return false;
+	});
+	return found;
 }
 
 // Combined regex for LaTeX delimiters. Ordered so longer/greedier
@@ -687,20 +697,6 @@ export const createMathElement = (
 	return cleanMathEl;
 };
 
-function removeMathJaxPreviews(root: Element): void {
-	let child = root.firstElementChild;
-	while (child) {
-		const next = child.nextElementSibling;
-		const cls = child.getAttribute('class');
-		if (cls && cls.includes('MathJax_Preview') && child.classList.contains('MathJax_Preview')) {
-			child.remove();
-		} else if (child.firstElementChild) {
-			removeMathJaxPreviews(child);
-		}
-		child = next;
-	}
-}
-
 export const createMathRules = (
 	getLatex: (el: Element, mathData: MathData | null) => string | null,
 	latexToMathML?: LatexToMathML
@@ -724,19 +720,25 @@ export const createMathRules = (
 			// Clean up any associated math scripts after we've extracted their content.
 			// Skip when el itself is a math script — it will be replaced by the
 			// caller, and removing siblings here would destroy unprocessed scripts.
-			const isMathScript = el.tagName.toUpperCase() === 'SCRIPT' && (el.getAttribute('type') || '').startsWith('math/');
+			const isMathScript = asciiLower(el.tagName) === 'script' && asciiLower(el.getAttribute('type') || '').startsWith('math/');
 			if (el.parentElement && !isMathScript) {
-				const parent = el.parentElement;
-				const scripts = Array.from(parent.getElementsByTagName('script'));
-				for (let i = 0; i < scripts.length; i++) {
-					const s = scripts[i];
-					const type = s.getAttribute('type') || '';
-					const src = s.getAttribute('src') || '';
-					if (type.startsWith('math/') || (type === 'text/javascript' && (src.includes('mathjax') || src.includes('katex')))) {
-						s.remove();
+				const toRemove: Element[] = [];
+				walkElements(el.parentElement, (node, tag) => {
+					if (matchesClass(node, 'MathJax_Preview')) {
+						toRemove.push(node);
+						return 'skip';
 					}
+					if (tag === 'script') {
+						const type = asciiLower(node.getAttribute('type') || '');
+						const src = node.getAttribute('src') || '';
+						if (type.startsWith('math/') || (type === 'text/javascript' && (src.includes('mathjax') || src.includes('katex')))) {
+							toRemove.push(node);
+						}
+					}
+				});
+				for (let i = 0; i < toRemove.length; i++) {
+					toRemove[i].remove();
 				}
-				removeMathJaxPreviews(parent);
 			}
 
 			return cleanMathEl;

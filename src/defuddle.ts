@@ -16,13 +16,14 @@ import { standardizeFootnotes, FOOTNOTE_SECTION_RE } from './elements/footnotes'
 import { standardizeCallouts } from './elements/callouts';
 import { extractLargestUrlFromSrcset } from './elements/images';
 import { ContentScorer, ContentScore, ScoreFootnoteContext } from './removals/scoring';
-import { findSmallImages, removeSmallImages } from './removals/small-images';
-import { removeHiddenElements } from './removals/hidden';
+import { findSmallImages, hasRemovableSmallImageAncestor, removeSmallImages } from './removals/small-images';
+import { hasHiddenAncestor, removeHiddenElements } from './removals/hidden';
 import { removeBySelector } from './removals/selectors';
 import { removeByContentPattern, removeEyebrowLabel } from './removals/content-patterns';
 import { removeMetadataBlock } from './removals/metadata-block';
 import { getComputedStyle, countWords } from './utils';
 import { parseHTML, serializeHTML, decodeHTMLEntities, getClassName, classOrIdSelector, stripUnsafeElements } from './utils/dom';
+import { isLinkedomDocument, markLinkedomDocument } from './utils/selector-matcher';
 
 interface StyleChange {
 	selector: string;
@@ -38,17 +39,13 @@ function markAncestors(el: Element, set: Set<Element>): void {
 	}
 }
 
-function scanEntryPointsAndFootnotes(doc: Document): {
-	buckets: Element[][];
-	footnoteContext: ScoreFootnoteContext;
-} {
-	const buckets: Element[][] = ENTRY_POINT_ELEMENTS.map(selector => Array.from(doc.querySelectorAll(selector)));
+function collectFootnoteAncestors(doc: Document): ScoreFootnoteContext {
 	const footnoteRefAncestors = new Set<Element>();
 	const footnoteListAncestors = new Set<Element>();
 	doc.querySelectorAll(FOOTNOTE_INLINE_REFERENCES).forEach(el => markAncestors(el, footnoteRefAncestors));
 	doc.querySelectorAll(FOOTNOTE_LIST_SELECTORS).forEach(el => markAncestors(el, footnoteListAncestors));
 
-	return { buckets, footnoteContext: { footnoteRefAncestors, footnoteListAncestors } };
+	return { footnoteRefAncestors, footnoteListAncestors };
 }
 
 const IMAGE_SIZE_WORD = /^(?:large|medium|small|thumb|thumbnail|full|original|scaled|\d+x\d+|\d+x|[wh]\d+|\d+[wh])$/;
@@ -219,6 +216,7 @@ export class Defuddle {
 			const liveDoc = this.doc;
 			try {
 				const safeDoc = liveDoc.cloneNode(true) as Document;
+				if (isLinkedomDocument(liveDoc)) markLinkedomDocument(safeDoc);
 				this._stripUnsafeElements(safeDoc.body);
 				// So the selector below matches the DOM parseInternal prepares.
 				this._prepareImages(safeDoc.body);
@@ -976,6 +974,7 @@ export class Defuddle {
 			let clone!: Document;
 			profileStep('cloneDocument', () => {
 				clone = this.doc.cloneNode(true) as Document;
+				if (isLinkedomDocument(this.doc)) markLinkedomDocument(clone);
 				// Merge adjacent text nodes that some DOM implementations (e.g. linkedom)
 				// create when parsing HTML entities like &#39;
 				clone.body?.normalize();
@@ -1075,21 +1074,40 @@ export class Defuddle {
 				}
 			});
 
-			// Outside debug mode nothing inspects clone outside mainContent after
-			// adoptExternalFootnotes, so scope the removal passes to mainContent.
-			const removalRoot: Document | Element = this.debug ? clone : mainContent!;
+			// Include the outermost enclosing figure, table, or link inspected by downstream ancestor checks.
+			let scopedRoot: Element = mainContent!;
+			if (!this.debug && mainContent!.parentElement) {
+				for (const selector of ['figure', 'table', 'a']) {
+					const ancestor = mainContent!.parentElement.closest(selector);
+					if (ancestor && ancestor.contains(scopedRoot)) {
+						scopedRoot = ancestor;
+					}
+				}
+			}
 
 			// Remove small images
 			profileStep('removeSmallImages', () => {
 				if (options.removeSmallImages) {
-					removeSmallImages(removalRoot, smallImages, this.debug);
+					const smallImageRoot: Document | Element =
+						this.debug || hasRemovableSmallImageAncestor(mainContent!, smallImages) ? clone : scopedRoot;
+					removeSmallImages(smallImageRoot, smallImages, this.debug);
 				}
 			});
+
+			let mainConnected = this.debug || clone.contains(mainContent!);
 
 			// Remove hidden elements using computed styles
 			profileStep('removeHiddenElements', () => {
 				if (options.removeHiddenElements) {
-					removeHiddenElements(removalRoot, this.debug, debugRemovals);
+					if (this.debug) {
+						removeHiddenElements(clone, this.debug, debugRemovals);
+					} else if (mainConnected) {
+						const hiddenRoot: Document | Element = hasHiddenAncestor(mainContent!, clone) ? clone : scopedRoot;
+						removeHiddenElements(hiddenRoot, this.debug, debugRemovals);
+						if (hiddenRoot === clone) {
+							mainConnected = clone.contains(mainContent!);
+						}
+					}
 				}
 			});
 
@@ -1107,23 +1125,36 @@ export class Defuddle {
 			// Runs before scoring so the heuristic scorer sees a cleaner DOM.
 			profileStep('removeBySelector', () => {
 				if (options.removeExactSelectors || options.removePartialSelectors) {
-					removeBySelector(
-						removalRoot,
-						this.debug,
-						options.removeExactSelectors,
-						options.removePartialSelectors,
-						mainContent!,
-						debugRemovals,
-						options.removeHiddenElements === false
-					);
+					if (this.debug || mainConnected) {
+						removeBySelector(
+							this.debug ? clone : scopedRoot,
+							this.debug,
+							options.removeExactSelectors,
+							options.removePartialSelectors,
+							mainContent!,
+							debugRemovals,
+							options.removeHiddenElements === false
+						);
+					} else if (options.removePartialSelectors) {
+						// Detached mainContent is unreachable from clone in exact selectors, only queried in partial passes.
+						removeBySelector(
+							mainContent!,
+							this.debug,
+							false,
+							true,
+							mainContent!,
+							debugRemovals,
+							options.removeHiddenElements === false
+						);
+					}
 				}
 			});
 
 			// Remove non-content blocks by scoring — heuristic removal based
 			// on link density, text ratios, and navigation indicators.
 			profileStep('removeLowScoring', () => {
-				if (options.removeLowScoring) {
-					ContentScorer.scoreAndRemove(removalRoot, this.debug, debugRemovals, mainContent!);
+				if (options.removeLowScoring && (this.debug || mainConnected)) {
+					ContentScorer.scoreAndRemove(this.debug ? clone : scopedRoot, this.debug, debugRemovals, mainContent!);
 				}
 			});
 
@@ -1313,13 +1344,13 @@ export class Defuddle {
 	}
 
 	private findMainContent(doc: Document): Element | null {
-		// Find all potential content containers and footnote ancestor sets in one pass
-		const { buckets, footnoteContext } = scanEntryPointsAndFootnotes(doc);
+		// Find all potential content containers
+		const footnoteContext = collectFootnoteAncestors(doc);
 		const candidates: { element: Element; score: number; selectorIndex: number }[] = [];
 		const elementScores = new Map<Element, number>();
 
-		for (let index = 0; index < buckets.length; index++) {
-			const elements = buckets[index];
+		for (let index = 0; index < ENTRY_POINT_ELEMENTS.length; index++) {
+			const elements = doc.querySelectorAll(ENTRY_POINT_ELEMENTS[index]);
 			if (elements.length === 0) continue;
 			const baseScore = (ENTRY_POINT_ELEMENTS.length - index) * 40;
 			for (let i = 0; i < elements.length; i++) {

@@ -1,3 +1,5 @@
+import { asciiLower } from './utils/dom';
+
 const NODE_TYPE = {
 	ELEMENT_NODE: 1,
 	TEXT_NODE: 3
@@ -15,7 +17,7 @@ export function isTextNode(node: Node): node is Text {
 export function isSVGElement(el: Element): boolean {
 	if (el.namespaceURI === 'http://www.w3.org/2000/svg') return true;
 	for (let cur: Element | null = el; cur; cur = cur.parentElement) {
-		if (cur.tagName === 'svg' || cur.tagName === 'SVG') return true;
+		if (asciiLower(cur.tagName) === 'svg') return true;
 	}
 	return false;
 }

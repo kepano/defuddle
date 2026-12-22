@@ -1,4 +1,7 @@
-import { transferContent } from '../utils/dom';
+import { nextElement, toAsciiLower, toAsciiUpper, transferContent } from '../utils/dom';
+
+const CLASS_SPLIT_RE = /[\t\n\f\r ]+/;
+const ADMONITION_TYPES = new Set(['info', 'warning', 'note', 'tip', 'danger', 'caution', 'important', 'abstract', 'success', 'question', 'failure', 'bug', 'example', 'quote']);
 
 /**
  * Create a standardized callout element.
@@ -41,45 +44,44 @@ export function standardizeCallouts(element: Element): void {
 	const admonitions: Element[] = [];
 	const bootstrapAlerts: Element[] = [];
 
-	// Single DOM walk to collect all callout candidates instead of 5 querySelectorAll scans
-	const walk = (root: Element): void => {
-		for (let el = root.firstElementChild; el; el = el.nextElementSibling) {
-			const cls = el.getAttribute('class');
-			if (cls) {
-				const tag = el.tagName.toUpperCase();
-				if (tag === 'ASIDE' && cls.includes('callout')) {
-					calloutAsides.push(el);
-				}
-				if (
-					cls.includes('callout') ||
-					cls.includes('markdown-alert') ||
-					cls.includes('admonition') ||
-					cls.includes('alert')
-				) {
-					const tokens = cls.split(/[\t\n\f\r ]+/);
-					let hasCallout = false;
-					let hasCollapse = false;
-					let hasGithubAlert = false;
-					let hasAdmonition = false;
-					let hasAlert = false;
-					for (let i = 0; i < tokens.length; i++) {
-						const t = tokens[i];
-						if (t === 'callout') hasCallout = true;
-						else if (t === 'is-collapsed' || t === 'is-collapsible') hasCollapse = true;
-						else if (t === 'markdown-alert') hasGithubAlert = true;
-						else if (t === 'admonition') hasAdmonition = true;
-						else if (t === 'alert') hasAlert = true;
-					}
-					if (hasCallout && hasCollapse) obsidianCollapsed.push(el);
-					if (hasGithubAlert) githubAlerts.push(el);
-					if (hasAdmonition) admonitions.push(el);
-					if (hasAlert && cls.includes('alert-')) bootstrapAlerts.push(el);
-				}
+	const quirks = doc.compatMode === 'BackCompat';
+
+	// Single DOM walk to collect callout candidates instead of 5 querySelectorAll scans.
+	for (let el = element.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
+		const cls = el.getAttribute('class');
+		if (cls) {
+			if (tag === 'ASIDE' && cls.includes('callout')) {
+				calloutAsides.push(el);
 			}
-			if (el.firstElementChild) walk(el);
+			const matchCls = quirks ? toAsciiLower(cls) : cls;
+			if (
+				matchCls.includes('callout') ||
+				matchCls.includes('admonition') ||
+				matchCls.includes('alert')
+			) {
+				const tokens = matchCls.split(CLASS_SPLIT_RE);
+				let hasCallout = false;
+				let hasCollapse = false;
+				let hasGithubAlert = false;
+				let hasAdmonition = false;
+				let hasAlert = false;
+				for (let i = 0; i < tokens.length; i++) {
+					const t = tokens[i];
+					if (t === 'callout') hasCallout = true;
+					else if (t === 'is-collapsed' || t === 'is-collapsible') hasCollapse = true;
+					else if (t === 'markdown-alert') hasGithubAlert = true;
+					else if (t === 'admonition') hasAdmonition = true;
+					else if (t === 'alert') hasAlert = true;
+				}
+				if (hasCallout && hasCollapse) obsidianCollapsed.push(el);
+				if (hasGithubAlert) githubAlerts.push(el);
+				if (hasAdmonition) admonitions.push(el);
+				if (hasAlert && cls.includes('alert-')) bootstrapAlerts.push(el);
+			}
 		}
-	};
-	walk(element);
+		el = nextElement(el, element, tag !== 'TEMPLATE');
+	}
 
 	// Obsidian callouts — already use data-callout and
 	// .callout-content, but collapsed ones need to be expanded so
@@ -118,7 +120,7 @@ export function standardizeCallouts(element: Element): void {
 
 	// GitHub markdown alerts (div.markdown-alert)
 	for (const el of githubAlerts) {
-		if (!el.parentNode) continue;
+		if (!element.contains(el)) continue;
 		const typeClass = Array.from(el.classList).find(c => c.startsWith('markdown-alert-') && c !== 'markdown-alert');
 		const type = typeClass ? typeClass.replace('markdown-alert-', '') : 'note';
 		const title = type.charAt(0).toUpperCase() + type.slice(1);
@@ -134,7 +136,7 @@ export function standardizeCallouts(element: Element): void {
 
 	// Callout asides (aside.callout-*)
 	for (const el of calloutAsides) {
-		if (!el.parentNode) continue;
+		if (!element.contains(el)) continue;
 		const typeClass = Array.from(el.classList).find(c => c.startsWith('callout-'));
 		const type = typeClass ? typeClass.replace('callout-', '') : 'note';
 		const title = type.charAt(0).toUpperCase() + type.slice(1);
@@ -145,14 +147,13 @@ export function standardizeCallouts(element: Element): void {
 
 	// Hugo/Docsy admonitions (div.admonition)
 	if (admonitions.length > 0) {
-		const admonitionTypes = new Set(['info', 'warning', 'note', 'tip', 'danger', 'caution', 'important', 'abstract', 'success', 'question', 'failure', 'bug', 'example', 'quote']);
 		for (const el of admonitions) {
-			if (!el.parentNode) continue;
+			if (!element.contains(el)) continue;
 			// Skip if already processed as a callout
 			if (el.getAttribute('data-callout')) continue;
 
 			// Type from class: info, warning, note, tip, danger, etc.
-			const type = Array.from(el.classList).find(c => admonitionTypes.has(c)) || 'note';
+			const type = Array.from(el.classList).find(c => ADMONITION_TYPES.has(c)) || 'note';
 
 			// Title from .admonition-title
 			const titleEl = el.querySelector('.admonition-title');
@@ -170,7 +171,7 @@ export function standardizeCallouts(element: Element): void {
 
 	// Bootstrap alerts (div.alert.alert-*)
 	for (const el of bootstrapAlerts) {
-		if (!el.parentNode) continue;
+		if (!element.contains(el)) continue;
 		const typeClass = Array.from(el.classList).find(c => c.startsWith('alert-') && c !== 'alert-dismissible');
 		const type = typeClass ? typeClass.replace('alert-', '') : 'note';
 

@@ -1,5 +1,5 @@
 import { FOOTNOTE_INLINE_REFERENCES, FOOTNOTE_LIST_SELECTORS, BLOCK_LEVEL_ELEMENTS } from '../constants';
-import { transferContent, parseHTML, serializeHTML } from '../utils/dom';
+import { transferContent, parseHTML, serializeHTML, nextElement, toAsciiLower, toAsciiUpper } from '../utils/dom';
 import { isElement, isTextNode } from '../utils';
 import { removeOrphanedDividers } from '../standardize';
 
@@ -40,16 +40,24 @@ function scanFootnoteCandidates(root: any): FootnoteScan {
 		labeledSectionCandidates: [],
 	};
 
-	const walk = (parent: any, parentTag: string): void => {
-		for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
-			const tag = el.tagName.toUpperCase();
-			const cls = el.getAttribute('class') || '';
-			const id = el.id || '';
+	const quirks = root.ownerDocument?.compatMode === 'BackCompat';
 
-			let hasFootnoteClass = false;
+	for (let el = root.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
+		const cls = el.getAttribute('class') || '';
+		const id = el.getAttribute('id') || '';
 
-			if (cls) {
-				const tokens = cls.split(CLASS_SPLIT_RE);
+		let hasFootnoteClass = false;
+
+		if (cls) {
+			const matchCls = quirks ? toAsciiLower(cls) : cls;
+			if (
+				matchCls.includes('footnote') ||
+				matchCls.includes('sidenote') ||
+				matchCls.includes('footref') ||
+				matchCls.includes('ltx_')
+			) {
+				const tokens = matchCls.split(CLASS_SPLIT_RE);
 				let isSidenoteColumn = false;
 				let isInlineSidenoteContainer = false;
 				let isStandaloneSidenote = false;
@@ -81,32 +89,32 @@ function scanFootnoteCandidates(root: any): FootnoteScan {
 					scan.latexmlNotes.push(el);
 				}
 			}
+		}
 
-			if (tag === 'SPAN') {
-				if (el.hasAttribute('data-definition')) scan.dataDefinitionSpans.push(el);
-			} else if (tag === 'A') {
-				const href = el.getAttribute('href');
-				if (href && href.includes('#')) scan.hashLinks.push(el);
-			} else if (tag === 'P') {
-				scan.allPs.push(el);
-				if (hasFootnoteClass) scan.classFootnotePs.push(el);
-				if (id && id.startsWith('ftnt')) scan.ftntPs.push(el);
-				if (id && el.getAttribute('data-type') === 'footnote') scan.dataTypeFootnotes.push(el);
-			} else if (tag === 'OL') {
-				if (parentTag === 'ASIDE' && el.hasAttribute('start')) scan.asideStartOls.push(el);
-			} else if (tag === 'DIV' || tag === 'SECTION' || tag === 'ASIDE') {
-				if (/footnote/i.test(cls) || /footnote/i.test(id)) {
-					scan.labeledSectionCandidates.push(el);
-				}
+		if (tag === 'SPAN') {
+			if (el.hasAttribute('data-definition')) scan.dataDefinitionSpans.push(el);
+		} else if (tag === 'A') {
+			const href = el.getAttribute('href');
+			if (href && href.includes('#')) scan.hashLinks.push(el);
+		} else if (tag === 'P') {
+			scan.allPs.push(el);
+			if (hasFootnoteClass) scan.classFootnotePs.push(el);
+			if (id && id.startsWith('ftnt')) scan.ftntPs.push(el);
+			if (id && el.getAttribute('data-type') === 'footnote') scan.dataTypeFootnotes.push(el);
+		} else if (tag === 'OL') {
+			const parentEl = el.parentElement;
+			if (parentEl && toAsciiUpper(parentEl.tagName) === 'ASIDE' && el.hasAttribute('start')) {
+				scan.asideStartOls.push(el);
 			}
-
-			if (el.firstElementChild && tag !== 'TEMPLATE') {
-				walk(el, tag);
+		} else if (tag === 'DIV' || tag === 'SECTION' || tag === 'ASIDE') {
+			if (/footnote/i.test(cls) || /footnote/i.test(id)) {
+				scan.labeledSectionCandidates.push(el);
 			}
 		}
-	};
 
-	walk(root, root.tagName?.toUpperCase() || '');
+		el = nextElement(el, root, tag !== 'TEMPLATE');
+	}
+
 	scan.footnoteLists = Array.from(root.querySelectorAll(FOOTNOTE_LIST_SELECTORS));
 	return scan;
 }
@@ -216,14 +224,13 @@ class FootnoteHandler {
 	// References already pointing at a collected footnote, so matching must skip them.
 	private createdRefs = new Set<any>();
 	private scan!: FootnoteScan;
-	private scanMutated = false;
 
 	constructor(doc: any) {
 		this.doc = doc;
 	}
 
 	private isAlive(root: any, el: any): boolean {
-		return !this.scanMutated || (Boolean(el.parentNode) && root.contains(el));
+		return Boolean(el.parentNode) && root.contains(el);
 	}
 
 	private makeRefId(footnoteNumber: string, refsLength: number): string {
@@ -923,9 +930,7 @@ class FootnoteHandler {
 		element: any
 	): { paragraphs: Array<{num: number; el: any}>; toRemove: any[] } | null {
 		// Use parent of last <p> as scan container for nested layouts (e.g. Next.js)
-		const allPs = this.scanMutated
-			? this.scan.allPs.filter((p: any) => this.isAlive(element, p))
-			: this.scan.allPs;
+		const allPs = this.scan.allPs.filter((p: any) => this.isAlive(element, p));
 		const container = allPs.length > 0 ? (allPs[allPs.length - 1].parentElement ?? element) : element;
 		const children = Array.from(container.children) as any[];
 
@@ -1187,7 +1192,6 @@ class FootnoteHandler {
 					}
 					sibling.remove();
 					label.replaceWith(ref);
-					this.scanMutated = true;
 
 					footnoteCount++;
 				});
@@ -1196,7 +1200,6 @@ class FootnoteHandler {
 				element.querySelectorAll('footer').forEach((footer: any) => {
 					if (footer.querySelector('.footdef')) {
 						footer.remove();
-						this.scanMutated = true;
 					}
 				});
 
@@ -1208,7 +1211,6 @@ class FootnoteHandler {
 				this.scan.standaloneSidenotes.forEach((sidenote: any) => {
 					sidenote.remove();
 				});
-				this.scanMutated = true;
 			}
 			return footnotes;
 		}
@@ -1226,7 +1228,6 @@ class FootnoteHandler {
 
 			const ref = this.createFootnoteReference(String(footnoteCount), `fnref:${footnoteCount}`);
 			container.replaceWith(ref);
-			this.scanMutated = true;
 
 			footnoteCount++;
 		});
@@ -1238,18 +1239,22 @@ class FootnoteHandler {
 	collectSidenotesColumn(element: any): FootnoteCollection {
 		const footnotes: FootnoteCollection = {};
 
-		let columns = this.scanMutated
-			? this.scan.sidenoteColumns.filter((c: any) => this.isAlive(element, c))
-			: this.scan.sidenoteColumns;
+		let columns = this.scan.sidenoteColumns.filter((c: any) => this.isAlive(element, c));
 
 		// Sidenote columns are often siblings of an ancestor
 		// (e.g. <div class="wrapper"><article>…</article><aside class="sidenotes-column">)
 		if (columns.length === 0) {
+			const quirks = element.ownerDocument?.compatMode === 'BackCompat';
 			let ancestor = element.parentElement;
 			for (let i = 0; i < 3 && ancestor && columns.length === 0; i++) {
 				const found: any[] = [];
 				for (let child = ancestor.firstElementChild; child; child = child.nextElementSibling) {
-					if (child.classList?.contains('sidenotes-column')) found.push(child);
+					const cls = child.getAttribute?.('class');
+					if (!cls) continue;
+					const matchCls = quirks ? toAsciiLower(cls) : cls;
+					if (matchCls.includes('sidenotes-column') && matchCls.split(CLASS_SPLIT_RE).includes('sidenotes-column')) {
+						found.push(child);
+					}
 				}
 				columns = found;
 				ancestor = ancestor.parentElement;
@@ -1298,9 +1303,7 @@ class FootnoteHandler {
 	collectAsideFootnotes(element: any): FootnoteCollection {
 		const footnotes: FootnoteCollection = {};
 
-		const ols = this.scanMutated
-			? this.scan.asideStartOls.filter((ol: any) => this.isAlive(element, ol))
-			: this.scan.asideStartOls;
+		const ols = this.scan.asideStartOls.filter((ol: any) => this.isAlive(element, ol));
 		if (ols.length === 0) return footnotes;
 
 		ols.forEach((ol: any) => {
@@ -1340,9 +1343,7 @@ class FootnoteHandler {
 	collectHiddenAsideFootnotes(element: any, firstNumber: number): FootnoteCollection {
 		const footnotes: FootnoteCollection = {};
 
-		const refs = this.scanMutated
-			? this.scan.dataDefinitionSpans.filter((r: any) => this.isAlive(element, r))
-			: this.scan.dataDefinitionSpans;
+		const refs = this.scan.dataDefinitionSpans.filter((r: any) => this.isAlive(element, r));
 		if (refs.length === 0) return footnotes;
 
 		const asideMap = new Map<string, any>();
@@ -1372,7 +1373,6 @@ class FootnoteHandler {
 			};
 
 			ref.replaceWith(this.createFootnoteReference(footnoteNumber, refId));
-			this.scanMutated = true;
 			footnoteCount++;
 		});
 
@@ -1382,13 +1382,12 @@ class FootnoteHandler {
 	// LaTeXML (arXiv) keeps each footnote body in a hidden span.ltx_note_outer
 	// next to its marker. Replace each note with a reference to its body.
 	private collectLatexmlFootnotes(element: any, footnotes: FootnoteCollection): void {
-		const notes = this.scan.latexmlNotes;
+		const notes = this.scan.latexmlNotes.filter((note: any) => this.isAlive(element, note));
 		if (notes.length === 0) return;
 		let footnoteCount = nextFootnoteNumber(footnotes);
 		// LaTeXML gives each repeated \footnotemark its own id, so match repeats by mark and text
 		const seen = new Map<string, number>();
 		notes.forEach((note: any) => {
-			if (!this.isAlive(element, note)) return;
 			const content = note.querySelector('.ltx_note_content')?.cloneNode(true);
 			if (!content) return;
 			content.querySelectorAll('.ltx_note_mark, .ltx_tag_note').forEach((label: any) => label.remove());
@@ -1418,10 +1417,13 @@ class FootnoteHandler {
 
 	standardizeFootnotes(element: any) {
 		this.scan = scanFootnoteCandidates(element);
-		this.scanMutated = false;
 
 		const sidenotes = this.collectInlineSidenotes(element);
 		const footnotes = this.collectHiddenAsideFootnotes(element, nextFootnoteNumber(sidenotes));
+		// Refresh hash links when earlier collectors inserted new footnote reference anchors.
+		if (this.createdRefs.size > 0) {
+			this.scan.hashLinks = Array.from(element.querySelectorAll('a[href*="#"]'));
+		}
 		this.mergeFootnotes(footnotes, this.collectFootnotes(element), sidenotes);
 		this.mergeFootnotes(footnotes, this.collectSidenotesColumn(element), sidenotes);
 		this.mergeFootnotes(footnotes, this.collectAsideFootnotes(element), sidenotes);
@@ -1580,7 +1582,7 @@ class FootnoteHandler {
 			orderedList.appendChild(this.createFootnoteItem(parseInt(number), data.content, data.refs));
 		});
 
-		this.scan.footnoteLists.forEach((list: any) => { if (list.parentNode) list.remove(); });
+		this.scan.footnoteLists.forEach((list: any) => { if (this.isAlive(element, list)) list.remove(); });
 		this.pendingRemovals.forEach((el: any) => { if (el.parentNode) el.remove(); });
 
 		removeOrphanedDividers(element);
