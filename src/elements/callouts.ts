@@ -1,4 +1,7 @@
-import { transferContent } from '../utils/dom';
+import { nextElement, toAsciiLower, toAsciiUpper, transferContent } from '../utils/dom';
+
+const CLASS_SPLIT_RE = /[\t\n\f\r ]+/;
+const ADMONITION_TYPES = new Set(['info', 'warning', 'note', 'tip', 'danger', 'caution', 'important', 'abstract', 'success', 'question', 'failure', 'bug', 'example', 'quote']);
 
 /**
  * Create a standardized callout element.
@@ -35,13 +38,58 @@ export function standardizeCallouts(element: Element): void {
 	const doc = element.ownerDocument;
 	if (!doc) return;
 
+	const obsidianCollapsed: Element[] = [];
+	const githubAlerts: Element[] = [];
+	const calloutAsides: Element[] = [];
+	const admonitions: Element[] = [];
+	const bootstrapAlerts: Element[] = [];
+
+	const quirks = doc.compatMode === 'BackCompat';
+
+	// Single DOM walk to collect callout candidates instead of 5 querySelectorAll scans.
+	for (let el = element.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
+		const cls = el.getAttribute('class');
+		if (cls) {
+			if (tag === 'ASIDE' && cls.includes('callout')) {
+				calloutAsides.push(el);
+			}
+			const matchCls = quirks ? toAsciiLower(cls) : cls;
+			if (
+				matchCls.includes('callout') ||
+				matchCls.includes('admonition') ||
+				matchCls.includes('alert')
+			) {
+				const tokens = matchCls.split(CLASS_SPLIT_RE);
+				let hasCallout = false;
+				let hasCollapse = false;
+				let hasGithubAlert = false;
+				let hasAdmonition = false;
+				let hasAlert = false;
+				for (let i = 0; i < tokens.length; i++) {
+					const t = tokens[i];
+					if (t === 'callout') hasCallout = true;
+					else if (t === 'is-collapsed' || t === 'is-collapsible') hasCollapse = true;
+					else if (t === 'markdown-alert') hasGithubAlert = true;
+					else if (t === 'admonition') hasAdmonition = true;
+					else if (t === 'alert') hasAlert = true;
+				}
+				if (hasCallout && hasCollapse) obsidianCollapsed.push(el);
+				if (hasGithubAlert) githubAlerts.push(el);
+				if (hasAdmonition) admonitions.push(el);
+				if (hasAlert && cls.includes('alert-')) bootstrapAlerts.push(el);
+			}
+		}
+		el = nextElement(el, element, tag !== 'TEMPLATE');
+	}
+
 	// Obsidian callouts — already use data-callout and
 	// .callout-content, but collapsed ones need to be expanded so
 	// removeHiddenElements doesn't strip their content.
 	// Preserve fold state via data-callout-fold (already set by Obsidian)
 	// and transfer is-collapsible/is-collapsed to the standardized element.
-	const obsidianCollapsed = Array.from(element.querySelectorAll('.callout.is-collapsed, .callout.is-collapsible'));
 	for (const el of obsidianCollapsed) {
+		if (!el.parentNode) continue;
 		const isCollapsed = el.classList.contains('is-collapsed');
 		el.classList.remove('is-collapsed', 'is-collapsible');
 
@@ -71,8 +119,8 @@ export function standardizeCallouts(element: Element): void {
 	}
 
 	// GitHub markdown alerts (div.markdown-alert)
-	const githubAlerts = Array.from(element.querySelectorAll('.markdown-alert'));
 	for (const el of githubAlerts) {
+		if (!element.contains(el)) continue;
 		const typeClass = Array.from(el.classList).find(c => c.startsWith('markdown-alert-') && c !== 'markdown-alert');
 		const type = typeClass ? typeClass.replace('markdown-alert-', '') : 'note';
 		const title = type.charAt(0).toUpperCase() + type.slice(1);
@@ -87,8 +135,8 @@ export function standardizeCallouts(element: Element): void {
 	}
 
 	// Callout asides (aside.callout-*)
-	const calloutAsides = Array.from(element.querySelectorAll('aside[class*="callout"]'));
 	for (const el of calloutAsides) {
+		if (!element.contains(el)) continue;
 		const typeClass = Array.from(el.classList).find(c => c.startsWith('callout-'));
 		const type = typeClass ? typeClass.replace('callout-', '') : 'note';
 		const title = type.charAt(0).toUpperCase() + type.slice(1);
@@ -98,31 +146,32 @@ export function standardizeCallouts(element: Element): void {
 	}
 
 	// Hugo/Docsy admonitions (div.admonition)
-	const admonitionTypes = new Set(['info', 'warning', 'note', 'tip', 'danger', 'caution', 'important', 'abstract', 'success', 'question', 'failure', 'bug', 'example', 'quote']);
-	const admonitions = Array.from(element.querySelectorAll('.admonition'));
-	for (const el of admonitions) {
-		// Skip if already processed as a callout
-		if (el.getAttribute('data-callout')) continue;
+	if (admonitions.length > 0) {
+		for (const el of admonitions) {
+			if (!element.contains(el)) continue;
+			// Skip if already processed as a callout
+			if (el.getAttribute('data-callout')) continue;
 
-		// Type from class: info, warning, note, tip, danger, etc.
-		const type = Array.from(el.classList).find(c => admonitionTypes.has(c)) || 'note';
+			// Type from class: info, warning, note, tip, danger, etc.
+			const type = Array.from(el.classList).find(c => ADMONITION_TYPES.has(c)) || 'note';
 
-		// Title from .admonition-title
-		const titleEl = el.querySelector('.admonition-title');
-		const title = titleEl?.textContent?.trim() || type.charAt(0).toUpperCase() + type.slice(1);
-		if (titleEl) {
-			titleEl.remove();
+			// Title from .admonition-title
+			const titleEl = el.querySelector('.admonition-title');
+			const title = titleEl?.textContent?.trim() || type.charAt(0).toUpperCase() + type.slice(1);
+			if (titleEl) {
+				titleEl.remove();
+			}
+
+			// Content from .admonition-content or .details-content, fall back to the element itself
+			const contentEl = el.querySelector('.admonition-content') || el.querySelector('.details-content') || el;
+
+			el.replaceWith(createCallout(doc, type, title, contentEl));
 		}
-
-		// Content from .admonition-content or .details-content, fall back to the element itself
-		const contentEl = el.querySelector('.admonition-content') || el.querySelector('.details-content') || el;
-
-		el.replaceWith(createCallout(doc, type, title, contentEl));
 	}
 
 	// Bootstrap alerts (div.alert.alert-*)
-	const bootstrapAlerts = Array.from(element.querySelectorAll('.alert[class*="alert-"]'));
 	for (const el of bootstrapAlerts) {
+		if (!element.contains(el)) continue;
 		const typeClass = Array.from(el.classList).find(c => c.startsWith('alert-') && c !== 'alert-dismissible');
 		const type = typeClass ? typeClass.replace('alert-', '') : 'note';
 

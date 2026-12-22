@@ -1,5 +1,5 @@
 import { countWords, normalizeText } from './utils';
-import { isNodeBefore } from './utils/dom';
+import { isNodeBefore, nextElement, toAsciiUpper } from './utils/dom';
 
 const DATE_PATTERN = /(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*|\d{4}[-/]\d{1,2}[-/]\d{1,2})/i;
 const BYLINE_PATTERN = /^by\s+\S/i;
@@ -11,38 +11,70 @@ const CANDIDATE_TAGS = new Set(['P', 'DIV', 'SECTION', 'ARTICLE', 'BLOCKQUOTE', 
 // wrapper whose textContent happens to qualify doesn't outvote the real paragraph.
 const LEAF_CANDIDATE_TAGS = new Set(['P', 'BLOCKQUOTE', 'FONT']);
 
-const DIALOG_SELECTOR = '[role="dialog"], [role="alertdialog"]';
-const SKIP_ANCESTOR_SELECTOR = `aside, nav, header, footer, form, ${DIALOG_SELECTOR}`;
+const SKIP_ANCESTOR_TAGS = new Set(['ASIDE', 'NAV', 'HEADER', 'FOOTER', 'FORM']);
 const PROSE_MIN_WORDS = 7;
 
 function findTitleElement(mainContent: Element, title: string): Element | null {
 	const normalizedTitle = normalizeText(title);
 	if (!normalizedTitle) return null;
-	const headings = mainContent.querySelectorAll('h1, h2');
-	for (const h of headings) {
-		if (normalizeText(h.textContent || '') === normalizedTitle) return h;
+	for (let el = mainContent.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
+		if ((tag === 'H1' || tag === 'H2') && normalizeText(el.textContent || '') === normalizedTitle) {
+			return el;
+		}
+		el = nextElement(el, mainContent, tag !== 'TEMPLATE');
 	}
 	return null;
 }
 
+function hasSkipAncestor(el: Element): boolean {
+	for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+		if (SKIP_ANCESTOR_TAGS.has(toAsciiUpper(cur.tagName))) return true;
+		const role = cur.getAttribute('role');
+		if (role === 'dialog' || role === 'alertdialog') return true;
+	}
+	return false;
+}
+
+function hasDisallowedDescendant(root: Element): boolean {
+	for (let el = root.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
+		if (tag === 'SCRIPT' || tag === 'STYLE') return true;
+		const role = el.getAttribute('role');
+		if (role === 'dialog' || role === 'alertdialog') return true;
+		el = nextElement(el, root, tag !== 'TEMPLATE');
+	}
+	return false;
+}
+
 function linkTextLength(el: Element): number {
 	let len = 0;
-	for (const a of el.querySelectorAll('a')) {
-		len += (a.textContent || '').length;
+	for (let cur = el.firstElementChild; cur; ) {
+		const tag = toAsciiUpper(cur.tagName);
+		if (tag === 'A') len += (cur.textContent || '').length;
+		cur = nextElement(cur, el, tag !== 'TEMPLATE');
 	}
 	return len;
+}
+
+function hasDescendantParagraph(el: Element): boolean {
+	for (let cur = el.firstElementChild; cur; ) {
+		const tag = toAsciiUpper(cur.tagName);
+		if (tag === 'P') return true;
+		cur = nextElement(cur, el, tag !== 'TEMPLATE');
+	}
+	return false;
 }
 
 function isProseBlock(el: Element): boolean {
 	if (!el.tagName) return false;
 	if (!CANDIDATE_TAGS.has(el.tagName)) return false;
-	if (el.closest(SKIP_ANCESTOR_SELECTOR)) return false;
+	if (hasSkipAncestor(el)) return false;
 	const className = typeof el.className === 'string' ? el.className : '';
 	if (HIDDEN_CLASS_RE.test(className)) return false;
 	// A dialog inside the subtree pollutes the element's textContent with modal
 	// copy; a script/style descendant pollutes it with source code.
-	if (el.querySelector(DIALOG_SELECTOR)) return false;
-	if (el.querySelector('script, style')) return false;
+	if (hasDisallowedDescendant(el)) return false;
 
 	const text = (el.textContent || '').trim();
 	if (!text) return false;
@@ -57,7 +89,7 @@ function isProseBlock(el: Element): boolean {
 	if (linkTextLength(el) > text.length * 0.7) return false;
 	// A DIV whose text comes from spans/labels (cookie banners, button groups)
 	// can pass the word-count bar without actually containing article prose.
-	if (el.tagName === 'DIV' && !el.querySelector('p')) return false;
+	if (el.tagName === 'DIV' && !hasDescendantParagraph(el)) return false;
 
 	return true;
 }
