@@ -77,7 +77,7 @@ export function hasHiddenAncestor(element: Element, doc: Document): boolean {
 	return false;
 }
 
-export function removeHiddenElements(doc: Document | Element, debug: boolean, debugRemovals?: DebugRemoval[]) {
+export function removeHiddenElements(doc: Document | Element, debug: boolean, debugRemovals?: DebugRemoval[], mainContent?: Element | null) {
 	let count = 0;
 	const elementsToRemove = new Map<Element, string>();
 
@@ -88,6 +88,15 @@ export function removeHiddenElements(doc: Document | Element, debug: boolean, de
 	const isXml = Boolean(ownerDoc?.contentType && ownerDoc.contentType !== 'text/html');
 	const defaultView = ownerDoc?.defaultView ?? null;
 	const isBrowser = typeof window !== 'undefined' && defaultView === window;
+
+	// Hidden ancestors detach mainContent, which is still serialized, so walk into them.
+	let mainAncestors: Set<Element> | null = null;
+	if (!debug && mainContent) {
+		mainAncestors = new Set<Element>();
+		for (let cur: Element | null = mainContent; cur; cur = cur.parentElement) {
+			mainAncestors.add(cur);
+		}
+	}
 
 	// Check hiddenness before math protection so visible elements skip the math query.
 	const first = isDoc ? (doc as Document).documentElement : doc.firstElementChild;
@@ -107,7 +116,7 @@ export function removeHiddenElements(doc: Document | Element, debug: boolean, de
 		}
 
 		// Skip template contents (inert in querySelectorAll) and subtrees removed outside debug mode.
-		if ((!removed || debug) && !isTemplateElement(element, isXml) && element.firstElementChild) {
+		if ((!removed || debug || mainAncestors?.has(element)) && !isTemplateElement(element, isXml) && element.firstElementChild) {
 			stack.push(element.firstElementChild);
 		}
 	}

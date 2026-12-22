@@ -1103,7 +1103,7 @@ export class Defuddle {
 						removeHiddenElements(clone, this.debug, debugRemovals);
 					} else if (mainConnected) {
 						const hiddenRoot: Document | Element = hasHiddenAncestor(mainContent!, clone) ? clone : scopedRoot;
-						removeHiddenElements(hiddenRoot, this.debug, debugRemovals);
+						removeHiddenElements(hiddenRoot, this.debug, debugRemovals, hiddenRoot === clone ? mainContent : undefined);
 						if (hiddenRoot === clone) {
 							mainConnected = clone.contains(mainContent!);
 						}
