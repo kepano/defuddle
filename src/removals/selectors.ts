@@ -16,6 +16,8 @@ import { compileSelectors, isLinkedomDocument, querySelectorList } from '../util
 
 const EXACT_SELECTOR_MATCHER = compileSelectors(EXACT_SELECTORS);
 
+const SCREEN_READER_CLASS_SELECTOR = ['sr-only', 'visually-hidden', 'screen-reader-text']
+	.map(name => `[class*="${name}"]`).join(', ');
 const SCREEN_READER_LINK_TEXT_SELECTOR = ['sr-only', 'visually-hidden', 'screen-reader-text']
 	.map(name => `a [class*="${name}"]`).join(', ');
 const LINK_ANNOTATION_REGEX = /^[\s,(–-]*(?:(?:link )?opens in (?:a )?new (?:window|tab)|new (?:window|tab)|external(?: link| site| website)?)[\s).]*$/i;
@@ -63,11 +65,26 @@ export function removeBySelector(doc: Document | Element, debug: boolean, remove
 	// Track all elements to be removed, with their match type
 	const elementsToRemove = new Map<Element, { type: 'exact' | 'partial'; selector?: string }>();
 
+	const ownerDoc = doc.nodeType === 9 ? doc as Document : (doc as Element).ownerDocument;
+	const isLinkedom = Boolean(ownerDoc && isLinkedomDocument(ownerDoc));
+
 	// First collect elements matching exact selectors
 	if (removeExact) {
 		const exactElements = querySelectorList(doc, EXACT_SELECTOR_MATCHER);
+		// Recover ancestor-combinator exact matches when element.querySelectorAll ignores ancestors (happy-dom).
+		if (doc.nodeType === 1 && !isLinkedom) {
+			const rootEl = doc as Element;
+			if (rootEl.closest('li')) {
+				exactElements.push(...Array.from(rootEl.querySelectorAll('span[class*="ltx_tag" i][class*="ltx_tag_item" i]')));
+			}
+			if (rootEl.getAttribute('data-testid') === 'photoviewer-children-figure') {
+				for (const child of Array.from(rootEl.children)) {
+					if (child.localName === 'span') exactElements.push(child);
+				}
+			}
+		}
 		exactElements.forEach(el => {
-			if (el?.parentNode) {
+			if (el?.parentNode && !elementsToRemove.has(el)) {
 				if (skipHiddenExactSelectors) {
 					const hiddenAncestor = el.closest(HIDDEN_EXACT_SKIP_SELECTOR);
 					const role = (el.getAttribute('role') || '').toLowerCase();
@@ -105,8 +122,9 @@ export function removeBySelector(doc: Document | Element, debug: boolean, remove
 		// Query both doc and mainContent because linkedom's document-level
 		// querySelectorAll can miss elements after prior DOM mutations.
 		const docElements = doc.querySelectorAll(TEST_ATTRIBUTES_SELECTOR);
-		const mainElements = mainContent ? mainContent.querySelectorAll(TEST_ATTRIBUTES_SELECTOR) : [];
-		const allElements = new Set<Element>([...docElements, ...mainElements]);
+		const allElements = mainContent && mainContent !== doc
+			? new Set<Element>([...docElements, ...mainContent.querySelectorAll(TEST_ATTRIBUTES_SELECTOR)])
+			: docElements;
 
 		// Process elements for partial matches
 		allElements.forEach(el => {
@@ -189,10 +207,13 @@ export function removeBySelector(doc: Document | Element, debug: boolean, remove
 
 		// Screen-reader text is content, except known link annotations such as
 		// "opens in a new window" on links that have visible text of their own.
-		const annotations = new Set<Element>([
-			...doc.querySelectorAll(SCREEN_READER_LINK_TEXT_SELECTOR),
-			...(mainContent ? mainContent.querySelectorAll(SCREEN_READER_LINK_TEXT_SELECTOR) : [])
-		]);
+		const srSelector = doc.nodeType === 1 && (doc as Element).isConnected && (doc as Element).closest('a')
+			? SCREEN_READER_CLASS_SELECTOR
+			: SCREEN_READER_LINK_TEXT_SELECTOR;
+		const docAnnotations = doc.querySelectorAll(srSelector);
+		const annotations = mainContent && mainContent !== doc
+			? new Set<Element>([...docAnnotations, ...mainContent.querySelectorAll(SCREEN_READER_LINK_TEXT_SELECTOR)])
+			: new Set<Element>(docAnnotations);
 		annotations.forEach(el => {
 			const link = el.closest('a');
 			if (!link || elementsToRemove.has(el) || el.closest('code, pre, [data-defuddle]') ||
@@ -208,13 +229,20 @@ export function removeBySelector(doc: Document | Element, debug: boolean, remove
 	// On linkedom, collect footnote lists once so the loop avoids repeating css-select queries.
 	let footnoteLists: Set<Element> | null = null;
 	let footnoteListAncestors: Set<Element> | null = null;
-	if (elementsToRemove.size > 0 && isLinkedomDocument(doc)) {
+	if (elementsToRemove.size > 0 && isLinkedom) {
 		footnoteLists = new Set<Element>();
 		try {
+			if (doc.nodeType === 1 && (doc as Element).matches(FOOTNOTE_LIST_SELECTORS)) {
+				footnoteLists.add(doc as Element);
+			}
 			doc.querySelectorAll(FOOTNOTE_LIST_SELECTORS).forEach(list => footnoteLists!.add(list));
 			if (mainContent) {
-				if (mainContent.matches(FOOTNOTE_LIST_SELECTORS)) footnoteLists.add(mainContent);
-				mainContent.querySelectorAll(FOOTNOTE_LIST_SELECTORS).forEach(list => footnoteLists!.add(list));
+				if (mainContent !== doc && mainContent.matches(FOOTNOTE_LIST_SELECTORS)) {
+					footnoteLists.add(mainContent);
+				}
+				if (mainContent !== doc) {
+					mainContent.querySelectorAll(FOOTNOTE_LIST_SELECTORS).forEach(list => footnoteLists!.add(list));
+				}
 			}
 		} catch (e) {}
 		footnoteListAncestors = new Set<Element>();

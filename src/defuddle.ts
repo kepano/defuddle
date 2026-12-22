@@ -14,8 +14,8 @@ import { standardizeFootnotes, FOOTNOTE_SECTION_RE } from './elements/footnotes'
 import { standardizeCallouts } from './elements/callouts';
 import { extractLargestUrlFromSrcset } from './elements/images';
 import { ContentScorer, ContentScore } from './removals/scoring';
-import { findSmallImages, removeSmallImages } from './removals/small-images';
-import { removeHiddenElements } from './removals/hidden';
+import { findSmallImages, hasRemovableSmallImageAncestor, removeSmallImages } from './removals/small-images';
+import { hasHiddenAncestor, removeHiddenElements } from './removals/hidden';
 import { removeBySelector } from './removals/selectors';
 import { removeByContentPattern, removeEyebrowLabel } from './removals/content-patterns';
 import { removeMetadataBlock } from './removals/metadata-block';
@@ -1057,21 +1057,40 @@ export class Defuddle {
 				}
 			});
 
-			// Outside debug mode nothing inspects clone outside mainContent after
-			// adoptExternalFootnotes, so scope the removal passes to mainContent.
-			const removalRoot: Document | Element = this.debug ? clone : mainContent!;
+			// Include the outermost enclosing figure, table, or link inspected by downstream ancestor checks.
+			let scopedRoot: Element = mainContent!;
+			if (!this.debug && mainContent!.parentElement) {
+				for (const selector of ['figure', 'table', 'a']) {
+					const ancestor = mainContent!.parentElement.closest(selector);
+					if (ancestor && ancestor.contains(scopedRoot)) {
+						scopedRoot = ancestor;
+					}
+				}
+			}
 
 			// Remove small images
 			profileStep('removeSmallImages', () => {
 				if (options.removeSmallImages) {
-					removeSmallImages(removalRoot, smallImages, this.debug);
+					const smallImageRoot: Document | Element =
+						this.debug || hasRemovableSmallImageAncestor(mainContent!, smallImages) ? clone : scopedRoot;
+					removeSmallImages(smallImageRoot, smallImages, this.debug);
 				}
 			});
+
+			let mainConnected = this.debug || clone.contains(mainContent!);
 
 			// Remove hidden elements using computed styles
 			profileStep('removeHiddenElements', () => {
 				if (options.removeHiddenElements) {
-					removeHiddenElements(removalRoot, this.debug, debugRemovals);
+					if (this.debug) {
+						removeHiddenElements(clone, this.debug, debugRemovals);
+					} else if (mainConnected) {
+						const hiddenRoot: Document | Element = hasHiddenAncestor(mainContent!, clone) ? clone : scopedRoot;
+						removeHiddenElements(hiddenRoot, this.debug, debugRemovals);
+						if (hiddenRoot === clone) {
+							mainConnected = clone.contains(mainContent!);
+						}
+					}
 				}
 			});
 
@@ -1089,23 +1108,36 @@ export class Defuddle {
 			// Runs before scoring so the heuristic scorer sees a cleaner DOM.
 			profileStep('removeBySelector', () => {
 				if (options.removeExactSelectors || options.removePartialSelectors) {
-					removeBySelector(
-						removalRoot,
-						this.debug,
-						options.removeExactSelectors,
-						options.removePartialSelectors,
-						mainContent!,
-						debugRemovals,
-						options.removeHiddenElements === false
-					);
+					if (this.debug || mainConnected) {
+						removeBySelector(
+							this.debug ? clone : scopedRoot,
+							this.debug,
+							options.removeExactSelectors,
+							options.removePartialSelectors,
+							mainContent!,
+							debugRemovals,
+							options.removeHiddenElements === false
+						);
+					} else if (options.removePartialSelectors) {
+						// Detached mainContent is unreachable from clone in exact selectors, only queried in partial passes.
+						removeBySelector(
+							mainContent!,
+							this.debug,
+							false,
+							true,
+							mainContent!,
+							debugRemovals,
+							options.removeHiddenElements === false
+						);
+					}
 				}
 			});
 
 			// Remove non-content blocks by scoring — heuristic removal based
 			// on link density, text ratios, and navigation indicators.
 			profileStep('removeLowScoring', () => {
-				if (options.removeLowScoring) {
-					ContentScorer.scoreAndRemove(removalRoot, this.debug, debugRemovals, mainContent!);
+				if (options.removeLowScoring && (this.debug || mainConnected)) {
+					ContentScorer.scoreAndRemove(this.debug ? clone : scopedRoot, this.debug, debugRemovals, mainContent!);
 				}
 			});
 
