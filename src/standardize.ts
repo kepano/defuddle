@@ -20,7 +20,7 @@ import { codeBlockRules } from './elements/code';
 import { headingRules, removePermalinkAnchors, isPermalinkAnchor } from './elements/headings';
 import { imageRules } from './elements/images';
 import { isElement, isTextNode, isSVGElement, getComputedStyle, logDebug, normalizeText } from './utils';
-import { transferContent, isDirectTableChild, getClassName } from './utils/dom';
+import { transferContent, isDirectTableChild, getClassName, asciiLower, isBackCompat, walkElements, getElementsByTag, getElementsByTags, hasElementWithTag } from './utils/dom';
 import { isExtractorClass } from './utils/comments';
 
 // Module-level debug flag, set by standardizeContent for child functions
@@ -207,17 +207,16 @@ export function standardizeContent(element: Element, metadata: DefuddleMetadata,
 		step('unwrapBareSpans', () => unwrapBareSpans(element));
 
 		step('unwrapSpecialLinks', () => {
-			const links = Array.from(element.getElementsByTagName('a'));
+			const links = getElementsByTag(element, 'a');
 			// 1. Unwrap links inside inline code — markdown can't render links in backtick code
 			for (let i = 0; i < links.length; i++) {
 				const link = links[i];
 				if (!link.parentNode) continue;
 				for (let cur = link.parentElement; cur; cur = cur.parentElement) {
-					if (cur.tagName.toUpperCase() === 'CODE') {
+					if (asciiLower(cur.tagName) === 'code') {
 						unwrapElement(link);
 						break;
 					}
-					if (cur === element) break;
 				}
 			}
 			// 2. Unwrap javascript: links — keep text, remove the link
@@ -258,9 +257,8 @@ export function standardizeContent(element: Element, metadata: DefuddleMetadata,
 		});
 
 		step('removeObsoleteElements', () => {
-			for (const tag of ['object', 'embed', 'applet']) {
-				const els = element.getElementsByTagName(tag);
-				if (els.length > 0) Array.from(els).forEach(el => el.remove());
+			for (const el of getElementsByTags(element, OBSOLETE_TAGS)) {
+				el.remove();
 			}
 		});
 		step('removeEmptyElements', () => removeEmptyElements(element));
@@ -278,19 +276,20 @@ export function standardizeContent(element: Element, metadata: DefuddleMetadata,
 	}
 }
 
+const OBSOLETE_TAGS = new Set(['object', 'embed', 'applet']);
+
 /**
  * Wrap <code> elements with preformatted whitespace or explicit line breaks
  * in a <pre> element, so they get treated as code blocks.
  */
 function wrapPreformattedCode(element: Element, doc: Document): void {
-	const codeList = element.getElementsByTagName('code');
-	if (codeList.length === 0) return;
-	const codeElements = Array.from(codeList);
+	const codeElements = getElementsByTag(element, 'code');
+	if (codeElements.length === 0) return;
 	for (const code of codeElements) {
 		// Skip if already inside a <pre>
 		let inPre = false;
 		for (let cur = code.parentElement; cur; cur = cur.parentElement) {
-			if (cur.tagName.toUpperCase() === 'PRE') { inPre = true; break; }
+			if (asciiLower(cur.tagName) === 'pre') { inPre = true; break; }
 		}
 		if (inPre) continue;
 
@@ -306,10 +305,10 @@ function wrapPreformattedCode(element: Element, doc: Document): void {
 
 // <br> marks code lines only when the code stands alone in its block, not inline in prose or a table cell.
 function isLineBrokenCodeBlock(code: Element): boolean {
-	if (code.getElementsByTagName('br').length === 0) return false;
+	if (!hasElementWithTag(code, 'br')) return false;
 	for (let cur = code.parentElement; cur; cur = cur.parentElement) {
-		const t = cur.tagName.toUpperCase();
-		if (t === 'TD' || t === 'TH') return false;
+		const t = asciiLower(cur.tagName);
+		if (t === 'td' || t === 'th') return false;
 	}
 	const parent = code.parentElement;
 	return !!parent && (parent.textContent || '').trim() === (code.textContent || '').trim();
@@ -510,8 +509,7 @@ function filterExtractorClasses(value: string): string {
 function stripUnwantedAttributes(element: Element, debug: boolean, extractorOutput: boolean = false): void {
 	let attributeCount = 0;
 
-	const processElement = (el: Element, inSvg: boolean) => {
-		const isSvg = inSvg || el.tagName === 'svg' || el.tagName === 'SVG' || el.namespaceURI === 'http://www.w3.org/2000/svg';
+	const stripOnElement = (el: Element, tag: string, isSvg: boolean): void => {
 		// SVG elements: preserve all rendering attributes but strip class
 		// (CSS is no longer available, so classes serve no purpose)
 		if (isSvg) {
@@ -519,82 +517,107 @@ function stripUnwantedAttributes(element: Element, debug: boolean, extractorOutp
 				el.removeAttribute('class');
 				attributeCount++;
 			}
-			for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
-				processElement(child, true);
-			}
 			return;
 		}
 
 		const attrs = el.attributes;
-		if (attrs.length > 0) {
-			const attributes = Array.from(attrs);
-			const tag = el.tagName.toLowerCase();
+		if (attrs.length === 0) return;
+		const attributes = Array.from(attrs);
 
-			for (let i = 0; i < attributes.length; i++) {
-				const attr = attributes[i];
-				const attrName = attr.name.toLowerCase();
-				const attrValue = attr.value;
+		for (let i = 0; i < attributes.length; i++) {
+			const attr = attributes[i];
+			const attrName = attr.name.toLowerCase();
+			const attrValue = attr.value;
 
-				// Special cases for preserving specific attributes
-				if (
-					// Preserve footnote IDs
-					(attrName === 'id' && (
-						attrValue.startsWith('fnref:') || // Footnote reference
-						attrValue.startsWith('fn:') || // Footnote content
-						attrValue === 'footnotes' // Footnotes container
-					)) ||
-					// Preserve code block language classes, footnote backref class, and callout classes
-					(attrName === 'class' && (
-						(tag === 'code' && attrValue.startsWith('language-')) ||
-						attrValue === 'footnote-backref' ||
-						/^callout(?:-|$)/.test(attrValue)
-					)) ||
-					// Marks the extractor output wrapper (emitted by buildContentHtml).
-					(extractorOutput && attrName === 'data-defuddle') ||
-					// Transcript start times (emitted by buildTranscript).
-					(extractorOutput && attrName === 'data-timestamp' && el.classList.contains('timestamp'))
-				) {
+			// Special cases for preserving specific attributes
+			if (
+				// Preserve footnote IDs
+				(attrName === 'id' && (
+					attrValue.startsWith('fnref:') || // Footnote reference
+					attrValue.startsWith('fn:') || // Footnote content
+					attrValue === 'footnotes' // Footnotes container
+				)) ||
+				// Preserve code block language classes, footnote backref class, and callout classes
+				(attrName === 'class' && (
+					(tag === 'code' && attrValue.startsWith('language-')) ||
+					attrValue === 'footnote-backref' ||
+					/^callout(?:-|$)/.test(attrValue)
+				)) ||
+				// Marks the extractor output wrapper (emitted by buildContentHtml).
+				(extractorOutput && attrName === 'data-defuddle') ||
+				// Transcript start times (emitted by buildTranscript).
+				(extractorOutput && attrName === 'data-timestamp' && el.classList.contains('timestamp'))
+			) {
+				continue;
+			}
+
+			// Extractor markup classes survive. The page-authored classes sitting
+			// next to them in the same attribute do not. Skipped in debug mode,
+			// which keeps every class so the structure stays inspectable.
+			if (extractorOutput && !debug && attrName === 'class') {
+				const kept = filterExtractorClasses(attrValue);
+				if (kept) {
+					if (kept !== attrValue) {
+						el.setAttribute('class', kept);
+						attributeCount++;
+					}
 					continue;
 				}
+			}
 
-				// Extractor markup classes survive. The page-authored classes sitting
-				// next to them in the same attribute do not. Skipped in debug mode,
-				// which keeps every class so the structure stays inspectable.
-				if (extractorOutput && !debug && attrName === 'class') {
-					const kept = filterExtractorClasses(attrValue);
-					if (kept) {
-						if (kept !== attrValue) {
-							el.setAttribute('class', kept);
-							attributeCount++;
-						}
-						continue;
-					}
+			// In debug mode, allow debug attributes and data- attributes
+			if (debug) {
+				if (!ALLOWED_ATTRIBUTES.has(attrName) &&
+					!ALLOWED_ATTRIBUTES_DEBUG.has(attrName) &&
+					!attrName.startsWith('data-')) {
+					el.removeAttribute(attr.name);
+					attributeCount++;
 				}
-
-				// In debug mode, allow debug attributes and data- attributes
-				if (debug) {
-					if (!ALLOWED_ATTRIBUTES.has(attrName) &&
-						!ALLOWED_ATTRIBUTES_DEBUG.has(attrName) &&
-						!attrName.startsWith('data-')) {
-						el.removeAttribute(attr.name);
-						attributeCount++;
-					}
-				} else {
-					// In normal mode, only allow standard attributes
-					if (!ALLOWED_ATTRIBUTES.has(attrName)) {
-						el.removeAttribute(attr.name);
-						attributeCount++;
-					}
+			} else {
+				// In normal mode, only allow standard attributes
+				if (!ALLOWED_ATTRIBUTES.has(attrName)) {
+					el.removeAttribute(attr.name);
+					attributeCount++;
 				}
 			}
 		}
-
-		for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
-			processElement(child, false);
-		}
 	};
 
-	processElement(element, isSVGElement(element));
+	let svgTagDepth = 0;
+	for (let cur: Element | null = element; cur; cur = cur.parentElement) {
+		if (asciiLower(cur.tagName) === 'svg') { svgTagDepth = 1; break; }
+	}
+	const rootTag = asciiLower(element.tagName);
+	stripOnElement(element, rootTag, svgTagDepth > 0 || element.namespaceURI === 'http://www.w3.org/2000/svg');
+
+	if (rootTag !== 'template') {
+		let cur: Element | null = element.firstElementChild;
+		while (cur) {
+			const tagLower = asciiLower(cur.tagName);
+			const isSvgTag = tagLower === 'svg';
+			const isSvg = svgTagDepth > 0 || isSvgTag || cur.namespaceURI === 'http://www.w3.org/2000/svg';
+			stripOnElement(cur, tagLower, isSvg);
+			if (tagLower !== 'template' && cur.firstElementChild) {
+				if (isSvgTag) svgTagDepth++;
+				cur = cur.firstElementChild;
+				continue;
+			}
+			while (cur) {
+				const next = cur.nextElementSibling;
+				if (next) {
+					cur = next;
+					break;
+				}
+				const parent = cur.parentNode;
+				if (!parent || parent === element || parent.nodeType !== 1) {
+					cur = null;
+					break;
+				}
+				cur = parent as Element;
+				if (asciiLower(cur.tagName) === 'svg') svgTagDepth--;
+			}
+		}
+	}
 
 	logDebug(_debug, 'Stripped attributes:', attributeCount);
 }
@@ -613,9 +636,8 @@ function unwrapElement(el: Element): void {
  * a layout wrapper and should be unwrapped.
  */
 function unwrapLayoutTables(element: Element): void {
-	const tableList = element.getElementsByTagName('table');
-	if (tableList.length === 0) return;
-	const tables = Array.from(tableList);
+	const tables = getElementsByTag(element, 'table');
+	if (tables.length === 0) return;
 	let count = 0;
 
 	for (const table of tables) {
@@ -652,19 +674,17 @@ const DISPLAY_BLOCK_RE = /display\s*:\s*block/i;
  * participate in block-level flattening instead of being treated as inline.
  */
 function replaceCustomElements(element: Element, doc: Document): void {
+	for (let cur: Element | null = element; cur; cur = cur.parentElement) {
+		if (asciiLower(cur.tagName) === 'svg') return;
+	}
+
 	const customElements: Element[] = [];
-	const walk = (parent: Element, inSvg: boolean): void => {
-		for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
-			const isSvg = inSvg || el.tagName === 'svg' || el.tagName === 'SVG' || el.namespaceURI === 'http://www.w3.org/2000/svg';
-			if (!isSvg) {
-				if (el.tagName.includes('-') && !INLINE_ELEMENTS.has(el.tagName.toLowerCase())) {
-					customElements.push(el);
-				}
-				if (el.firstElementChild) walk(el, false);
-			}
+	walkElements(element, (el, tagLower) => {
+		if (tagLower === 'svg') return 'skip';
+		if (el.namespaceURI !== 'http://www.w3.org/2000/svg' && tagLower.includes('-') && !INLINE_ELEMENTS.has(tagLower)) {
+			customElements.push(el);
 		}
-	};
-	walk(element, isSVGElement(element));
+	});
 
 	let replacedCount = 0;
 	for (let i = customElements.length - 1; i >= 0; i--) {
@@ -688,7 +708,7 @@ const DATA_AS_ALLOWED = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 
  * which produces "T HE REST" as text. This merges them into "THE REST".
  */
 function standardizeDropCaps(element: Element): void {
-	const spans = element.getElementsByTagName('span');
+	const spans = getElementsByTag(element, 'span');
 	if (spans.length === 0) return;
 	const caps: Element[] = [];
 	for (let i = 0; i < spans.length; i++) {
@@ -724,7 +744,7 @@ function standardizeDropCaps(element: Element): void {
  * stripping so data-as is still present.
  */
 function convertDataAsSpans(element: Element, doc: Document): void {
-	const allSpans = element.getElementsByTagName('span');
+	const allSpans = getElementsByTag(element, 'span');
 	if (allSpans.length === 0) return;
 	const spans: Element[] = [];
 	for (let i = 0; i < allSpans.length; i++) {
@@ -751,7 +771,7 @@ function convertDataAsSpans(element: Element, doc: Document): void {
  * stripping and bare-span unwrapping.
  */
 function convertBlockSpans(element: Element, doc: Document): void {
-	const allSpans = element.getElementsByTagName('span');
+	const allSpans = getElementsByTag(element, 'span');
 	if (allSpans.length === 0) return;
 	const spans: Element[] = [];
 	for (let i = 0; i < allSpans.length; i++) {
@@ -781,9 +801,8 @@ function convertBlockSpans(element: Element, doc: Document): void {
 
 function unwrapBareSpans(element: Element): void {
 	// Process deepest spans first so nested bare spans collapse in one pass
-	const spanList = element.getElementsByTagName('span');
-	if (spanList.length === 0) return;
-	const spans = Array.from(spanList);
+	const spans = getElementsByTag(element, 'span');
+	if (spans.length === 0) return;
 	let unwrappedCount = 0;
 
 	for (let i = spans.length - 1; i >= 0; i--) {
@@ -821,7 +840,7 @@ const SVG_COLOR_ATTRS = ['fill', 'stroke', 'color', 'stop-color', 'flood-color',
  * infers colors from variable names so SVGs remain legible outside the page.
  */
 function resolveSvgColors(element: Element, doc: Document): void {
-	const svgs = element.getElementsByTagName('svg');
+	const svgs = getElementsByTag(element, 'svg');
 	if (svgs.length === 0) return;
 
 	const defaultView = doc.defaultView;
@@ -1082,31 +1101,50 @@ function removeEmptyElements(element: Element): void {
 		return true;
 	};
 
-	// Process deepest-first in a single post-order walk, tracking math ancestry
-	let rootInMath = element.tagName.toUpperCase() === 'MATH';
-	if (!rootInMath) {
-		for (let cur = element.parentElement; cur; cur = cur.parentElement) {
-			if (cur.tagName.toUpperCase() === 'MATH') { rootInMath = true; break; }
-		}
+	// Collect descendants in document order, tracking math ancestry and skipping <template> contents.
+	let rootInMath = false;
+	for (let cur: Element | null = element; cur; cur = cur.parentElement) {
+		if (asciiLower(cur.tagName) === 'math') { rootInMath = true; break; }
 	}
 
-	const walkPostOrder = (parent: Element, inMath: boolean): void => {
-		let child = parent.lastElementChild;
-		while (child) {
-			const prev = child.previousElementSibling;
-			const childInMath = inMath || child.tagName.toUpperCase() === 'MATH';
-			if (child.firstElementChild) {
-				walkPostOrder(child, childInMath);
+	if (asciiLower(element.tagName) !== 'template') {
+		const nodes: Element[] = [];
+		const inMathFlags: boolean[] = [];
+		let mathDepth = rootInMath ? 1 : 0;
+		let cur: Element | null = element.firstElementChild;
+		while (cur) {
+			const tagLower = asciiLower(cur.tagName);
+			nodes.push(cur);
+			inMathFlags.push(mathDepth > 0);
+			if (tagLower !== 'template' && cur.firstElementChild) {
+				if (tagLower === 'math') mathDepth++;
+				cur = cur.firstElementChild;
+				continue;
 			}
-			if (child.parentNode && isEmptyElement(child, inMath)) {
-				child.remove();
+			while (cur) {
+				const next = cur.nextElementSibling;
+				if (next) {
+					cur = next;
+					break;
+				}
+				const parent = cur.parentNode;
+				if (!parent || parent === element || parent.nodeType !== 1) {
+					cur = null;
+					break;
+				}
+				cur = parent as Element;
+				if (asciiLower(cur.tagName) === 'math') mathDepth--;
+			}
+		}
+
+		for (let i = nodes.length - 1; i >= 0; i--) {
+			const el = nodes[i];
+			if (el.parentNode && isEmptyElement(el, inMathFlags[i])) {
+				el.remove();
 				removedCount++;
 			}
-			child = prev;
 		}
-	};
-
-	walkPostOrder(element, rootInMath);
+	}
 
 	logDebug(_debug, 'Removed empty elements:', removedCount);
 }
@@ -1457,9 +1495,9 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 	// Uses URL-based heuristics (not domain allowlists) to detect encoded LaTeX,
 	// then falls back to alt text containing LaTeX commands.
 	stepSE('convertLatexImages', () => {
-		const imgs = element.getElementsByTagName('img');
+		const imgs = getElementsByTag(element, 'img');
 		if (imgs.length === 0) return;
-		for (const img of Array.from(imgs)) {
+		for (const img of imgs) {
 			const src = img.getAttribute('src');
 			if (!src) continue;
 
@@ -1487,6 +1525,7 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 
 	// Single pure-JS presence scan so rules and post-passes whose tags/classes/attrs
 	// are absent from `element` skip querySelectorAll entirely.
+	const isQuirks = isBackCompat(element);
 	let hasMathHint = false;
 	let hasCodeHint = false;
 	let hasHeading = false;
@@ -1503,57 +1542,73 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 	let hasLiteYoutube = false;
 	let hasLtxClass = false;
 
-	const scanPresence = (parent: Element): void => {
-		for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
-			const tag = el.tagName.toUpperCase();
+	const scanPresence = (): void => {
+		hasMathHint = false;
+		hasCodeHint = false;
+		hasHeading = false;
+		hasImg = false;
+		hasPicture = false;
+		hasUniImage = false;
+		hasSpan = false;
+		hasFigure = false;
+		hasCaptionClass = false;
+		hasRoleDiv = false;
+		// `code > pre` can match direct children when the selected root itself is `<code>`.
+		hasCodeTag = asciiLower(element.tagName) === 'code';
+		hasTable = false;
+		hasVideo = false;
+		hasLiteYoutube = false;
+		hasLtxClass = false;
+
+		walkElements(element, (el, tag) => {
 			switch (tag) {
-				case 'MATH':
-				case 'MJX-CONTAINER':
-				case 'ANNOTATION':
+				case 'math':
+				case 'mjx-container':
+				case 'annotation':
 					hasMathHint = true;
 					break;
-				case 'SCRIPT':
-					if ((el.getAttribute('type') || '').startsWith('math/')) hasMathHint = true;
+				case 'script':
+					if (asciiLower(el.getAttribute('type') || '').startsWith('math/')) hasMathHint = true;
 					break;
-				case 'PRE':
+				case 'pre':
 					hasCodeHint = true;
 					break;
-				case 'CODE':
+				case 'code':
 					hasCodeTag = true;
 					break;
-				case 'H1':
-				case 'H2':
-				case 'H3':
-				case 'H4':
-				case 'H5':
-				case 'H6':
+				case 'h1':
+				case 'h2':
+				case 'h3':
+				case 'h4':
+				case 'h5':
+				case 'h6':
 					hasHeading = true;
 					break;
-				case 'IMG':
+				case 'img':
 					hasImg = true;
 					break;
-				case 'PICTURE':
+				case 'picture':
 					hasPicture = true;
 					break;
-				case 'UNI-IMAGE-FULL-WIDTH':
+				case 'uni-image-full-width':
 					hasUniImage = true;
 					break;
-				case 'SPAN':
+				case 'span':
 					hasSpan = true;
 					break;
-				case 'FIGURE':
+				case 'figure':
 					hasFigure = true;
 					break;
-				case 'TABLE':
+				case 'table':
 					hasTable = true;
 					break;
-				case 'VIDEO':
+				case 'video':
 					hasVideo = true;
 					break;
-				case 'LITE-YOUTUBE':
+				case 'lite-youtube':
 					hasLiteYoutube = true;
 					break;
-				case 'DIV':
+				case 'div':
 					if (!hasRoleDiv && (el.hasAttribute('role') || el.hasAttribute('data-testid'))) {
 						hasRoleDiv = true;
 					}
@@ -1563,12 +1618,13 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 			if (!hasMathHint && (el.hasAttribute('data-math') || el.hasAttribute('data-latex') || el.hasAttribute('data-tex') || el.hasAttribute('data-katex'))) {
 				hasMathHint = true;
 			}
-			const cls = el.getAttribute('class');
-			if (cls) {
-				if (!hasMathHint && (cls.includes('MathJax') || cls.includes('katex') || cls.includes('mwe-math') || (tag === 'IMG' && cls.includes('latex')))) {
+			const rawCls = el.getAttribute('class');
+			if (rawCls) {
+				const cls = isQuirks ? asciiLower(rawCls) : rawCls;
+				if (!hasMathHint && (cls.includes(isQuirks ? 'mathjax' : 'MathJax') || cls.includes('katex') || cls.includes('mwe-math') || (tag === 'img' && cls.includes('latex')))) {
 					hasMathHint = true;
 				}
-				if (!hasCodeHint && (cls.includes('prismjs') || cls.includes('syntaxhighlighter') || cls.includes('highlight') || cls.includes('wp-block-code') || cls.includes('language-') || cls.includes('code-block') || (tag === 'CODE' && cls.includes('hl')))) {
+				if (!hasCodeHint && (cls.includes('prismjs') || cls.includes('syntaxhighlighter') || cls.includes('highlight') || cls.includes('wp-block-code') || cls.includes('language-') || cls.includes('code-block') || (tag === 'code' && cls.includes('hl')))) {
 					hasCodeHint = true;
 				}
 				if (!hasCaptionClass && cls.includes('caption')) {
@@ -1578,11 +1634,9 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 					hasLtxClass = true;
 				}
 			}
-
-			if (el.firstElementChild) scanPresence(el);
-		}
+		});
 	};
-	scanPresence(element);
+	scanPresence();
 
 	// Convert elements based on standardization rules
 	ELEMENT_STANDARDIZATION_RULES.forEach(rule => {
@@ -1614,6 +1668,15 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 					processedCount++;
 				}
 			});
+			// Rebuild presence flags after rules that can introduce elements matched by later rules.
+			if (elements.length > 0 && (
+				rule.element === 'math' ||
+				rule.selector === 'picture' ||
+				rule.selector === 'uni-image-full-width' ||
+				rule.selector === 'span:has(img)'
+			)) {
+				scanPresence();
+			}
 		});
 	});
 
@@ -1708,7 +1771,7 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 
 	if (hasTable) {
 		// Remove tables with no text and no media in any cell
-		for (const table of Array.from(element.getElementsByTagName('table'))) {
+		for (const table of getElementsByTag(element, 'table')) {
 			if (!table.parentNode) continue;
 			const cells = table.querySelectorAll('td, th');
 			if (cells.length > 0
@@ -1720,7 +1783,7 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 		}
 
 		// Unwrap single-column layout tables (used for styling/positioning, not data)
-		const tables = Array.from(element.getElementsByTagName('table'));
+		const tables = getElementsByTag(element, 'table');
 		tables.forEach(table => {
 			if (!table.parentNode) return;
 
@@ -1753,7 +1816,7 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 
 	// Add controls to video elements that don't have them
 	if (hasVideo) {
-		for (const el of Array.from(element.getElementsByTagName('video'))) {
+		for (const el of getElementsByTag(element, 'video')) {
 			if (!el.hasAttribute('controls')) el.setAttribute('controls', '');
 		}
 	}
@@ -1904,13 +1967,12 @@ function flattenWrapperElements(element: Element, doc: Document): void {
 		if (cur.hasAttribute('data-callout')) { hasCallouts = true; break; }
 	}
 	if (!hasCallouts) {
-		const checkCallouts = (parent: Element): boolean => {
-			for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
-				if (el.hasAttribute('data-callout') || (el.firstElementChild && checkCallouts(el))) return true;
+		walkElements(element, el => {
+			if (el.hasAttribute('data-callout')) {
+				hasCallouts = true;
+				return 'stop';
 			}
-			return false;
-		};
-		hasCallouts = checkCallouts(element);
+		});
 	}
 
 	const hasCalloutAncestor = (el: Element): boolean => {
@@ -2056,14 +2118,33 @@ function flattenWrapperElements(element: Element, doc: Document): void {
 
 	const collectBlockElementsWithDepth = (root: Element): Array<{ el: Element; depth: number }> => {
 		const out: Array<{ el: Element; depth: number }> = [];
-		const walk = (parent: Element, depth: number): void => {
-			for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
-				const isBlock = BLOCK_ELEMENTS_SET.has(el.tagName.toLowerCase());
-				if (isBlock) out.push({ el, depth });
-				if (el.firstElementChild) walk(el, isBlock ? depth + 1 : depth);
+		if (asciiLower(root.tagName) === 'template') return out;
+		let depth = 0;
+		let cur: Element | null = root.firstElementChild;
+		while (cur) {
+			const tagLower = asciiLower(cur.tagName);
+			const isBlock = BLOCK_ELEMENTS_SET.has(tagLower);
+			if (isBlock) out.push({ el: cur, depth });
+			if (tagLower !== 'template' && cur.firstElementChild) {
+				if (isBlock) depth++;
+				cur = cur.firstElementChild;
+				continue;
 			}
-		};
-		walk(root, 0);
+			while (cur) {
+				const next = cur.nextElementSibling;
+				if (next) {
+					cur = next;
+					break;
+				}
+				const parent = cur.parentNode;
+				if (!parent || parent === root || parent.nodeType !== 1) {
+					cur = null;
+					break;
+				}
+				cur = parent as Element;
+				if (BLOCK_ELEMENTS_SET.has(asciiLower(cur.tagName))) depth--;
+			}
+		}
 		return out;
 	};
 
@@ -2085,11 +2166,11 @@ function flattenWrapperElements(element: Element, doc: Document): void {
 
 	// Final cleanup pass - aggressively flatten remaining wrapper elements
 	const finalCleanup = () => {
-		const remainingElements = collectBlockElementsWithDepth(element);
+		const remainingElements = getElementsByTags(element, BLOCK_ELEMENTS_SET);
 		let modified = false;
 		
 		for (let i = 0; i < remainingElements.length; i++) {
-			const el = remainingElements[i].el;
+			const el = remainingElements[i];
 			if (!el.parentNode) continue;
 			// Check if element only contains paragraphs
 			let hasChild = false;

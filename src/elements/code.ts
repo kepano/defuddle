@@ -1,4 +1,5 @@
 import { isTextNode, isElement, countWords } from '../utils';
+import { asciiLower, isBackCompat } from '../utils/dom';
 
 // Language patterns
 const HIGHLIGHTER_PATTERNS = [
@@ -289,14 +290,19 @@ export const codeBlockRules = [
 			// Cache descendant checks so whitespace between table rows does not
 			// trigger a full parent subtree scan for every row.
 			const parentHasLines = new WeakMap<Element, boolean>();
+			const ownerDoc = el.ownerDocument || doc;
+			const isQuirks = isBackCompat(ownerDoc);
+			const isXml = Boolean(ownerDoc.contentType && /xml/i.test(ownerDoc.contentType));
+			const tagIs = (elem: Element, lower: string): boolean =>
+				isXml ? elem.tagName === lower : asciiLower(elem.tagName) === lower;
 
 			const isCodeLineEl = (elem: Element): boolean => {
 				if (elem.hasAttribute('data-line') || elem.hasAttribute('data-line-number')) return true;
 				const cls = elem.getAttribute('class');
-				if (!cls || !cls.includes('line')) return false;
-				const tag = elem.tagName.toUpperCase();
-				if (tag === 'DIV' || tag === 'SPAN') return true;
-				return elem.classList?.contains('ec-line') ?? false;
+				if (!cls) return false;
+				if (cls.includes('line') && (tagIs(elem, 'div') || tagIs(elem, 'span'))) return true;
+				if (isQuirks) return elem.matches('.ec-line');
+				return cls.includes('ec-line') && (elem.classList?.contains('ec-line') ?? false);
 			};
 
 			// Recursively extract text content while preserving structure
@@ -320,18 +326,27 @@ export const codeBlockRules = [
 				
 				let text = '';
 				if (isElement(element)) {
-					const tag = element.tagName.toUpperCase();
+					const cls = element.getAttribute('class') || '';
+					// Verso hover tooltips duplicate inferred types/messages;
+					// keep the visible code token stream only.
+					if (cls) {
+						if (isQuirks) {
+							if (element.matches('.hover-info, .hover-container')) return '';
+						} else if (cls.includes('hover-') && (element.classList.contains('hover-info') || element.classList.contains('hover-container'))) {
+							return '';
+						}
+					}
 
 					// Skip UI chrome injected into <code> elements (e.g. rehype-pretty-copy
 					// buttons, injected <style> tags).
-					if (tag === 'BUTTON' || tag === 'STYLE') {
+					if (element.tagName === 'BUTTON' || element.tagName === 'STYLE') {
 						return '';
 					}
 
 					// Handle explicit line breaks.
 					// Skip <br> that immediately follows a line-based span (e.g. Hexo/Highlight.js
 					// `<span class="line">CODE</span><br>`) — the line span already appended '\n'.
-					if (tag === 'BR') {
+					if (element.tagName === 'BR') {
 						const prev = element.previousElementSibling;
 						if (prev && isCodeLineEl(prev)) {
 							return '';
@@ -339,23 +354,24 @@ export const codeBlockRules = [
 						return '\n';
 					}
 
-					const cls = element.getAttribute('class') || '';
 					if (cls) {
-						// Fast class checks replacing 5 separate element.matches() calls per token
-						if (cls.includes('hover-') && (element.classList.contains('hover-info') || element.classList.contains('hover-container'))) {
-							return '';
-						}
-						if (tag === 'SPAN' && (
-							(cls.includes('lnt') && element.classList.contains('lnt')) ||
-							(cls.includes('lineno') && element.classList.contains('lineno'))
-						)) {
-							return '';
-						}
-						if (cls.includes('react-syntax-highlighter-line-number') && element.classList.contains('react-syntax-highlighter-line-number')) {
-							return '';
-						}
-						if (cls.includes('rouge-gutter') && element.classList.contains('rouge-gutter')) {
-							return '';
+						if (isQuirks) {
+							if (element.matches('span.lnt, span.lineno, .react-syntax-highlighter-line-number, .rouge-gutter')) {
+								return '';
+							}
+						} else {
+							if (tagIs(element, 'span') && (
+								(cls.includes('lnt') && element.classList.contains('lnt')) ||
+								(cls.includes('lineno') && element.classList.contains('lineno'))
+							)) {
+								return '';
+							}
+							if (cls.includes('react-syntax-highlighter-line-number') && element.classList.contains('react-syntax-highlighter-line-number')) {
+								return '';
+							}
+							if (cls.includes('rouge-gutter') && element.classList.contains('rouge-gutter')) {
+								return '';
+							}
 						}
 					}
 
@@ -364,7 +380,7 @@ export const codeBlockRules = [
 					// the first child and the actual code in the second (e.g. flex-row layout,
 					// or Chroma inline line numbers: <span style="display:flex"><span>N</span><span>code</span></span>).
 					// Without this, extractStructuredText concatenates them as "1AGENTS.md".
-					if ((tag === 'DIV' || tag === 'SPAN') && element.children.length === 2) {
+					if ((element.tagName === 'DIV' || element.tagName === 'SPAN') && element.children.length === 2) {
 						const gutter = (element.children[0].textContent || '').trim();
 						if (/^\d+$/.test(gutter)) {
 							return extractStructuredText(element.children[1]).replace(/\n$/, '') + '\n';
