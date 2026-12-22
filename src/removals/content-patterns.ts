@@ -1,7 +1,7 @@
 import { DebugRemoval } from '../types';
 import { textPreview, countWords, normalizeText } from '../utils';
 import { findContentStart, isAboveContentStart } from '../content-boundary';
-import { isNodeBefore } from '../utils/dom';
+import { isNodeBefore, nextElement, toAsciiLower, toAsciiUpper } from '../utils/dom';
 import { CONTENT_ELEMENT_SELECTOR } from '../constants';
 
 const CONTENT_DATE_PATTERN = /(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*|\d{4}[-/]\d{1,2}[-/]\d{1,2})/i;
@@ -26,12 +26,17 @@ const PRE_CODE_TAGS = new Set(['PRE', 'CODE']);
 const IMG_PICTURE_TAGS = new Set(['IMG', 'PICTURE']);
 const CARD_HEADING_TAGS = new Set(['H2', 'H3', 'H4']);
 const MEDIA_BANNER_TAGS = new Set(['IMG', 'PICTURE', 'VIDEO']);
+const DIV_TAGS = new Set(['DIV']);
+const SOURCE_TAGS = new Set(['SOURCE']);
+const LI_TAGS = new Set(['LI']);
+const TD_TH_TAGS = new Set(['TD', 'TH']);
+const P_TAGS = new Set(['P']);
 
 function hasDescendantTag(root: Element, tags: Set<string>): boolean {
-	for (let el = root.firstElementChild; el; el = el.nextElementSibling) {
-		if (tags.has(el.tagName.toUpperCase()) || (el.firstElementChild && hasDescendantTag(el, tags))) {
-			return true;
-		}
+	for (let el = root.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
+		if (tags.has(tag)) return true;
+		el = nextElement(el, root, tag !== 'TEMPLATE');
 	}
 	return false;
 }
@@ -44,62 +49,52 @@ function hasDescendantContentElement(root: Element, excludeImg: boolean = false)
 }
 
 function findFirstHrefLink(root: Element): Element | null {
-	for (let el = root.firstElementChild; el; el = el.nextElementSibling) {
-		if (el.tagName.toUpperCase() === 'A' && el.hasAttribute('href')) return el;
-		if (el.firstElementChild) {
-			const found = findFirstHrefLink(el);
-			if (found) return found;
-		}
+	for (let el = root.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
+		if (tag === 'A' && el.hasAttribute('href')) return el;
+		el = nextElement(el, root, tag !== 'TEMPLATE');
 	}
 	return null;
 }
 
-function collectHrefLinks(root: Element, out: Element[] = []): Element[] {
-	for (let el = root.firstElementChild; el; el = el.nextElementSibling) {
-		if (el.tagName.toUpperCase() === 'A' && el.hasAttribute('href')) out.push(el);
-		if (el.firstElementChild) collectHrefLinks(el, out);
+function collectHrefLinks(root: Element): Element[] {
+	const out: Element[] = [];
+	for (let el = root.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
+		if (tag === 'A' && el.hasAttribute('href')) out.push(el);
+		el = nextElement(el, root, tag !== 'TEMPLATE');
 	}
 	return out;
 }
 
 function hasAtLeastTwoImgOrPicture(root: Element): boolean {
 	let count = 0;
-	const walk = (node: Element): boolean => {
-		for (let el = node.firstElementChild; el; el = el.nextElementSibling) {
-			if (IMG_PICTURE_TAGS.has(el.tagName.toUpperCase())) {
-				if (++count >= 2) return true;
-			}
-			if (el.firstElementChild && walk(el)) return true;
-		}
-		return false;
-	};
-	return walk(root);
+	for (let el = root.firstElementChild; el; ) {
+		const tag = toAsciiUpper(el.tagName);
+		if (IMG_PICTURE_TAGS.has(tag) && ++count >= 2) return true;
+		el = nextElement(el, root, tag !== 'TEMPLATE');
+	}
+	return false;
 }
 
 function hasAncestorTag(el: Element, tags: Set<string>, includeSelf: boolean = true): boolean {
 	for (let cur: Element | null = includeSelf ? el : el.parentElement; cur; cur = cur.parentElement) {
-		if (tags.has(cur.tagName.toUpperCase())) return true;
+		if (tags.has(toAsciiUpper(cur.tagName))) return true;
 	}
 	return false;
 }
 
-function hasAncestorId(el: Element, id: string): boolean {
+function hasAncestorId(el: Element, id: string, quirks: boolean): boolean {
 	for (let cur: Element | null = el; cur; cur = cur.parentElement) {
-		if (cur.id === id) return true;
-	}
-	return false;
-}
-
-function isConnectedTo(el: Element, root: Element): boolean {
-	if (!el.parentNode) return false;
-	for (let cur = el.parentElement; cur; cur = cur.parentElement) {
-		if (cur === root) return true;
+		const curId = cur.getAttribute('id');
+		if (!curId) continue;
+		if ((quirks ? toAsciiLower(curId) : curId) === id) return true;
 	}
 	return false;
 }
 
 function isOrContainsHeading(el: Element): boolean {
-	return HEADING_TAGS.has(el.tagName.toUpperCase()) || hasDescendantTag(el, HEADING_TAGS);
+	return HEADING_TAGS.has(toAsciiUpper(el.tagName)) || hasDescendantTag(el, HEADING_TAGS);
 }
 
 function isNewsletterElement(el: Element, maxWords: number): boolean {
@@ -291,7 +286,7 @@ function removeHeroHeader(mainContent: Element, contentStart: Element | null, ti
 	if (timeElements.length === 0) return;
 
 	for (const time of timeElements) {
-		if (!isConnectedTo(time, mainContent)) continue;
+		if (!mainContent.contains(time)) continue;
 		// Must sit above the content body — i.e. pre-content metadata.
 		if (!isAboveContentStart(time, contentStart)) continue;
 
@@ -420,152 +415,117 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// ad-hoc `contentText.indexOf(text) < N` byte-offset thresholds.
 	const contentStart = findContentStart(mainContent, title);
 
-	// Single pre-order DOM walk of mainContent to build document-order indices,
+	// Single iterative pre-order walk of mainContent to build document-order indices,
 	// ancestor context, and tag buckets shared across all pattern passes.
+	const quirks = mainContent.ownerDocument?.compatMode === 'BackCompat';
 	const docOrder = new Map<Element, number>();
 	const inPreOrCode = new Set<Element>();
 	const hasDescendantHref = new Set<Element>();
-	const lists: Element[] = [];
 	const listsAndDls: Element[] = [];
-	const uls: Element[] = [];
 	const linksWithHref: Element[] = [];
 	const mediaEls: Element[] = [];
 	const timeEls: Element[] = [];
-	const h1s: Element[] = [];
 	const h123s: Element[] = [];
 	const subHeadings: Element[] = [];
-	const ps: Element[] = [];
-	const divs: Element[] = [];
-	const divSections: Element[] = [];
 	const divSectionAsides: Element[] = [];
 	const divUlOls: Element[] = [];
 	const metaCandidates: Element[] = [];
 	const breadcrumbCandidates: Element[] = [];
 	const boilerplateCandidates: Element[] = [];
-	const shareAuthorCandidates: Element[] = [];
 	const socialCounterCandidates: Element[] = [];
 
 	let orderCounter = 0;
-	const rootInPreOrCode = hasAncestorTag(mainContent, PRE_CODE_TAGS, true);
+	if (hasAncestorTag(mainContent, PRE_CODE_TAGS, true)) inPreOrCode.add(mainContent);
 
-	const walkMain = (parent: Element, ancPreOrCode: boolean): boolean => {
-		let parentHasHref = false;
-		for (let el = parent.firstElementChild; el; el = el.nextElementSibling) {
-			docOrder.set(el, ++orderCounter);
-			const tag = el.tagName.toUpperCase();
-			const selfOrAncPreOrCode = ancPreOrCode || tag === 'PRE' || tag === 'CODE';
-			if (selfOrAncPreOrCode) inPreOrCode.add(el);
-
-			let selfIsHrefLink = false;
-			switch (tag) {
-				case 'P':
-					ps.push(el);
-					metaCandidates.push(el);
-					breadcrumbCandidates.push(el);
-					boilerplateCandidates.push(el);
-					shareAuthorCandidates.push(el);
-					socialCounterCandidates.push(el);
-					break;
-				case 'SPAN':
-					metaCandidates.push(el);
-					breadcrumbCandidates.push(el);
-					boilerplateCandidates.push(el);
-					shareAuthorCandidates.push(el);
-					socialCounterCandidates.push(el);
-					break;
-				case 'DIV':
-					divs.push(el);
-					divSections.push(el);
-					divSectionAsides.push(el);
-					divUlOls.push(el);
-					metaCandidates.push(el);
-					breadcrumbCandidates.push(el);
-					boilerplateCandidates.push(el);
-					shareAuthorCandidates.push(el);
-					socialCounterCandidates.push(el);
-					break;
-				case 'SECTION':
-					divSections.push(el);
-					divSectionAsides.push(el);
-					boilerplateCandidates.push(el);
-					break;
-				case 'ASIDE':
-					divSectionAsides.push(el);
-					break;
-				case 'TIME':
-					timeEls.push(el);
-					metaCandidates.push(el);
-					break;
-				case 'A':
-					socialCounterCandidates.push(el);
-					if (el.hasAttribute('href')) {
-						selfIsHrefLink = true;
-						linksWithHref.push(el);
-						breadcrumbCandidates.push(el);
-					}
-					break;
-				case 'UL':
-					lists.push(el);
-					listsAndDls.push(el);
-					uls.push(el);
-					divUlOls.push(el);
-					break;
-				case 'OL':
-					lists.push(el);
-					listsAndDls.push(el);
-					divUlOls.push(el);
-					break;
-				case 'DL':
-					listsAndDls.push(el);
-					break;
-				case 'AUDIO':
-				case 'VIDEO':
-					mediaEls.push(el);
-					break;
-				case 'H1':
-					h1s.push(el);
-					h123s.push(el);
-					break;
-				case 'H2':
-				case 'H3':
-					h123s.push(el);
-					subHeadings.push(el);
-					break;
-				case 'H4':
-				case 'H5':
-				case 'H6':
-					subHeadings.push(el);
-					break;
-			}
-
-			let childHasHref = false;
-			if (el.firstElementChild) {
-				childHasHref = walkMain(el, selfOrAncPreOrCode);
-				if (childHasHref) hasDescendantHref.add(el);
-			}
-			if (selfIsHrefLink || childHasHref) parentHasHref = true;
+	for (let el = mainContent.firstElementChild; el; ) {
+		docOrder.set(el, ++orderCounter);
+		const tag = toAsciiUpper(el.tagName);
+		if (tag === 'PRE' || tag === 'CODE' || (el.parentElement && inPreOrCode.has(el.parentElement))) {
+			inPreOrCode.add(el);
 		}
-		return parentHasHref;
-	};
-	walkMain(mainContent, rootInPreOrCode);
 
+		switch (tag) {
+			case 'P':
+			case 'SPAN':
+				metaCandidates.push(el);
+				breadcrumbCandidates.push(el);
+				boilerplateCandidates.push(el);
+				socialCounterCandidates.push(el);
+				break;
+			case 'DIV':
+				divSectionAsides.push(el);
+				divUlOls.push(el);
+				metaCandidates.push(el);
+				breadcrumbCandidates.push(el);
+				boilerplateCandidates.push(el);
+				socialCounterCandidates.push(el);
+				break;
+			case 'SECTION':
+				divSectionAsides.push(el);
+				boilerplateCandidates.push(el);
+				break;
+			case 'ASIDE':
+				divSectionAsides.push(el);
+				break;
+			case 'TIME':
+				timeEls.push(el);
+				metaCandidates.push(el);
+				break;
+			case 'A':
+				socialCounterCandidates.push(el);
+				if (el.hasAttribute('href')) {
+					linksWithHref.push(el);
+					breadcrumbCandidates.push(el);
+					for (let p = el.parentElement; p && p !== mainContent; p = p.parentElement) {
+						if (hasDescendantHref.has(p)) break;
+						hasDescendantHref.add(p);
+					}
+				}
+				break;
+			case 'UL':
+			case 'OL':
+				listsAndDls.push(el);
+				divUlOls.push(el);
+				break;
+			case 'DL':
+				listsAndDls.push(el);
+				break;
+			case 'AUDIO':
+			case 'VIDEO':
+				mediaEls.push(el);
+				break;
+			case 'H1':
+				h123s.push(el);
+				break;
+			case 'H2':
+			case 'H3':
+				h123s.push(el);
+				subHeadings.push(el);
+				break;
+			case 'H4':
+			case 'H5':
+			case 'H6':
+				subHeadings.push(el);
+				break;
+		}
+
+		el = nextElement(el, mainContent, tag !== 'TEMPLATE');
+	}
+
+	const live = (els: Element[]): Element[] => els.filter(el => mainContent.contains(el));
 	const contentStartOrder = contentStart ? (docOrder.get(contentStart) ?? -1) : -1;
 	const isPreContent = (el: Element): boolean => {
 		if (!contentStart) return false;
-		const o = docOrder.get(el);
-		if (o !== undefined && contentStartOrder !== -1) return o < contentStartOrder;
+		if (mainContent.contains(contentStart) && mainContent.contains(el)) {
+			const o = docOrder.get(el);
+			if (o !== undefined && contentStartOrder !== -1) return o < contentStartOrder;
+		}
 		return isAboveContentStart(el, contentStart);
-	};
-	const isBeforeNode = (a: Element, b: Element): boolean => {
-		const oa = docOrder.get(a);
-		const ob = docOrder.get(b);
-		if (oa !== undefined && ob !== undefined) return oa < ob;
-		return isNodeBefore(a, b);
 	};
 
 	const normalizedTitle = normalizeText(title);
 	const normalizedDesc = normalizeText(description);
-	const firstList = lists[0] || null;
+	const firstList = listsAndDls.find(el => toAsciiUpper(el.tagName) !== 'DL') || null;
 	if (firstList && isBreadcrumbList(firstList)) {
 		let target: Element = firstList;
 		while (target.parentElement && target.parentElement !== mainContent &&
@@ -581,13 +541,14 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// Remove promotional block <a> elements appearing before the first heading.
 	// These are announcement banners (e.g. "You're Invited: ...") injected above the article.
 	// Identified by: appears before the first <h1>, has block children (a <div>), short text.
-	const firstH1 = h1s.find(h => isConnectedTo(h, mainContent)) || null;
+	const firstH1 = h123s.find(h => toAsciiUpper(h.tagName) === 'H1' && mainContent.contains(h)) || null;
 	if (firstH1) {
 		const firstH1Order = docOrder.get(firstH1)!;
-		for (const link of linksWithHref) {
-			if ((docOrder.get(link) ?? Infinity) >= firstH1Order) break;
-			if (!isConnectedTo(link, mainContent)) continue;
-			if (link.getElementsByTagName('div').length === 0) continue;
+		const promoLinks = linksWithHref.filter(link => (docOrder.get(link) ?? Infinity) < firstH1Order && mainContent.contains(link));
+		for (const link of promoLinks) {
+			if (!link.parentNode) continue;
+			if (!mainContent.contains(firstH1) && !isNodeBefore(link, firstH1)) continue;
+			if (!hasDescendantTag(link, DIV_TAGS)) continue;
 			if (hasDescendantTag(link, MEDIA_BANNER_TAGS)) continue;
 			const text = link.textContent?.trim() || '';
 			if (countWords(text) > 25) continue;
@@ -609,9 +570,9 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// Remove "Listen to this article" audio player widgets.
 	// TTS services inject audio/video players with "Listen to this article/story" text.
 	// Also remove pre-content audio/video in short containers (player UI without prose).
-	for (const media of mediaEls) {
-		if (!isConnectedTo(media, mainContent)) continue;
-		if (!media.getAttribute('src') && media.getElementsByTagName('source').length === 0) continue;
+	for (const media of live(mediaEls)) {
+		if (!media.parentNode) continue;
+		if (!media.getAttribute('src') && !hasDescendantTag(media, SOURCE_TAGS)) continue;
 
 		let container = media as Element;
 		while (container.parentElement && container.parentElement !== mainContent) {
@@ -641,9 +602,10 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 
 	// Remove table of contents — lists of same-page anchor links near the top of content.
 	// These are navigation aids that duplicate heading text and add noise to extracted content.
-	for (const list of lists) {
-		if (!isConnectedTo(list, mainContent)) continue;
-		if (hasAncestorId(list, 'footnotes')) continue;
+	for (const list of listsAndDls) {
+		if (toAsciiUpper(list.tagName) === 'DL') continue;
+		if (!mainContent.contains(list)) continue;
+		if (hasAncestorId(list, 'footnotes', quirks)) continue;
 
 		// Must be near the top of content — check before enumerating links
 		const listText = list.textContent?.trim() || '';
@@ -712,8 +674,8 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	let bylineFound = false;
 	let authorDateFound = false;
 
-	for (const el of metaCandidates) {
-		if (!isConnectedTo(el, mainContent)) continue;
+	for (const el of live(metaCandidates)) {
+		if (!el.parentNode) continue;
 
 		const text = el.textContent?.trim() || '';
 		const words = countWords(text);
@@ -873,8 +835,8 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// Remove standalone time/date elements near the start or end of content.
 	// A <time> in its own paragraph at the boundary is metadata (publish date),
 	// but <time> inline within prose should be preserved (see issue #136).
-	for (const time of timeEls) {
-		if (!isConnectedTo(time, mainContent)) continue;
+	for (const time of live(timeEls)) {
+		if (!time.parentNode) continue;
 		// Walk up through inline/formatting wrappers only (i, em, span, b, strong)
 		// Stop at block elements to avoid removing containers with other content.
 		let target: Element = time;
@@ -920,12 +882,10 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// none contain sentence-ending punctuation, and the total text is minimal.
 	// <dl> elements are also checked: they often appear as author metadata
 	// blocks in Next.js/Tailwind blog templates (avatar + name + social handle).
-	const LI_TAGS = new Set(['LI']);
-	const TD_TH_TAGS = new Set(['TD', 'TH']);
-	for (const list of listsAndDls) {
-		if (!isConnectedTo(list, mainContent)) continue;
+	for (const list of live(listsAndDls)) {
+		if (!list.parentNode) continue;
 		// Skip the standardized footnotes list
-		if (hasAncestorId(list, 'footnotes')) continue;
+		if (hasAncestorId(list, 'footnotes', quirks)) continue;
 		// Skip sub-lists — they belong to the parent list item, and are
 		// typically introduced by its text (e.g. "for scrolling:")
 		if (hasAncestorTag(list, LI_TAGS, false)) continue;
@@ -996,13 +956,13 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	const urlPath = parsedPageUrl?.pathname || '';
 	const pageHost = parsedPageUrl?.hostname.replace(/^www\./, '') || '';
 	if (urlPath) {
-		const P_TAGS = new Set(['P']);
-		const firstHeading = h123s.find(h => isConnectedTo(h, mainContent)) || null;
-		for (const el of breadcrumbCandidates) {
-			const isHrefLink = el.tagName.toUpperCase() === 'A';
-			// Fast pre-filter: non-link elements without any descendant a[href] can never match
-			if (!isHrefLink && !hasDescendantHref.has(el)) continue;
-			if (!isConnectedTo(el, mainContent)) continue;
+		const firstHeading = h123s.find(h => mainContent.contains(h)) || null;
+		const liveBreadcrumbs = breadcrumbCandidates.filter(el =>
+			(toAsciiUpper(el.tagName) === 'A' || hasDescendantHref.has(el)) && mainContent.contains(el)
+		);
+		for (const el of liveBreadcrumbs) {
+			if (!el.parentNode) continue;
+			const isHrefLink = toAsciiUpper(el.tagName) === 'A';
 			const link: Element | null = isHrefLink ? el : findFirstHrefLink(el);
 			if (!link) continue;
 			const text = el.textContent?.trim() || '';
@@ -1019,7 +979,7 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 					// Skip links inside paragraphs — these are inline prose links, not breadcrumbs
 					if (hasAncestorTag(el, P_TAGS, false)) continue;
 					if (!firstHeading) continue;
-					if (!isBeforeNode(el, firstHeading)) continue;
+					if (!isNodeBefore(el, firstHeading)) continue;
 				}
 			}
 			try {
@@ -1050,8 +1010,8 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// off-site links as the last content block (affiliate picks, product
 	// roundups, etc.). Only removed when nothing meaningful follows.
 	if (pageHost) {
-		for (const heading of subHeadings) {
-			if (!isConnectedTo(heading, mainContent)) continue;
+		for (const heading of live(subHeadings)) {
+			if (!heading.parentNode) continue;
 			const list = heading.nextElementSibling;
 			if (!list || (list.tagName !== 'UL' && list.tagName !== 'OL')) continue;
 			const items = Array.from(list.children).filter(el => el.tagName === 'LI');
@@ -1219,8 +1179,8 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// Search elements for end-of-article boilerplate, then truncate
 	// from the best ancestor that has siblings to remove.
 	const fullText = mainContent.textContent || '';
-	for (const el of boilerplateCandidates) {
-		if (!isConnectedTo(el, mainContent)) continue;
+	for (const el of live(boilerplateCandidates)) {
+		if (!el.parentNode) continue;
 		if (inPreOrCode.has(el)) continue;
 		const text = el.textContent?.trim() || '';
 		const words = countWords(text);
@@ -1261,8 +1221,8 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	}
 
 	// Remove "Related posts" / "Read next" / "About the Author" sections identified by their heading text.
-	for (const heading of subHeadings) {
-		if (!isConnectedTo(heading, mainContent)) continue;
+	for (const heading of live(subHeadings)) {
+		if (!heading.parentNode) continue;
 		const headingText = heading.textContent?.trim() || '';
 		const isCta = CTA_HEADING_PATTERN.test(headingText);
 		if (!isCta && !RELATED_HEADING_PATTERN.test(headingText)) continue;
@@ -1304,8 +1264,8 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 
 	// Remove orphaned "For more on/about ..." intro paragraphs left behind
 	// after related content embeds are stripped by selector removal.
-	for (const el of ps) {
-		if (!isConnectedTo(el, mainContent)) continue;
+	for (const el of metaCandidates.filter(c => toAsciiUpper(c.tagName) === 'P' && mainContent.contains(c))) {
+		if (!el.parentNode) continue;
 		const text = el.textContent?.trim() || '';
 		if (!RELATED_INTRO_PATTERN.test(text)) continue;
 		if (countWords(text) > 20) continue;
@@ -1322,7 +1282,7 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// Matches a container whose children are predominantly image-bearing cards (img + heading).
 	const contentWordCount = countWords(contentText);
 	for (const el of divUlOls) {
-		if (!isConnectedTo(el, mainContent)) continue;
+		if (!mainContent.contains(el)) continue;
 		if (el.children.length < 2) continue;
 		// Two cards need two images, so one subtree scan rejects nav and footer
 		// lists before paying for the per-child scans below.
@@ -1380,7 +1340,7 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// Note: textContent in some DOM implementations (e.g. linkedom) concatenates adjacent
 	// element text without whitespace, so we normalize camelCase boundaries before matching.
 	for (const el of divSectionAsides) {
-		if (!isConnectedTo(el, mainContent)) continue;
+		if (!mainContent.contains(el)) continue;
 		if (inPreOrCode.has(el)) continue;
 		if (!isNewsletterElement(el, 60)) continue;
 
@@ -1403,8 +1363,9 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 
 	// Remove newsletter signup lists — <ul> elements whose only content is
 	// newsletter signup links (e.g. Guardian standfirst).
-	for (const el of uls) {
-		if (!isConnectedTo(el, mainContent)) continue;
+	for (const el of listsAndDls) {
+		if (toAsciiUpper(el.tagName) !== 'UL') continue;
+		if (!mainContent.contains(el)) continue;
 		if (!isNewsletterElement(el, 30)) continue;
 
 		if (debug && debugRemovals) {
@@ -1417,8 +1378,9 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// Remove author/contact info blocks near the end of content.
 	// These contain labels like "Written by" or "Contact" alongside names,
 	// email addresses, and phone numbers — common in news/university sites.
-	for (const el of divSections) {
-		if (!isConnectedTo(el, mainContent)) continue;
+	for (const el of divSectionAsides) {
+		if (toAsciiUpper(el.tagName) === 'ASIDE') continue;
+		if (!mainContent.contains(el)) continue;
 		const text = el.textContent?.trim() || '';
 		const words = countWords(text);
 		if (words < 2 || words > 40) continue;
@@ -1456,8 +1418,8 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// Remove author/share metadata widgets — short containers with labels like
 	// "Author", "Share", "Written by" common in Tailwind/Next.js blog templates.
 	// Images excluded from content check since author avatars are common.
-	for (const el of shareAuthorCandidates) {
-		if (!isConnectedTo(el, mainContent)) continue;
+	for (const el of metaCandidates.filter(c => toAsciiUpper(c.tagName) !== 'TIME' && mainContent.contains(c))) {
+		if (!el.parentNode) continue;
 		const elText = el.textContent?.trim() || '';
 		if (!SHARE_AUTHOR_LABEL.test(elText)) continue;
 		if (inPreOrCode.has(el) || hasDescendantTag(el, PRE_CODE_TAGS)) continue;
@@ -1479,8 +1441,8 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 
 	// Remove social engagement counters ("9 Likes", "3 Comments", etc.)
 	// Check block elements near the end of content, and bare <a> elements (no href) anywhere
-	for (const el of socialCounterCandidates) {
-		if (!isConnectedTo(el, mainContent)) continue;
+	for (const el of live(socialCounterCandidates)) {
+		if (!el.parentNode) continue;
 		const text = el.textContent?.trim() || '';
 		if (!SOCIAL_COUNTER_PATTERN.test(text)) continue;
 		if (inPreOrCode.has(el) || hasDescendantTag(el, PRE_CODE_TAGS)) continue;
@@ -1500,9 +1462,8 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 	// Remove trailing tag/category link blocks — short blocks near the end of
 	// content containing only links (e.g. "Features", "Amazon", "Amazon Kindle").
 	// These are tag clouds or category link sections appended after the article body.
-	for (const el of divs) {
-		if (!hasDescendantHref.has(el)) continue;
-		if (!isConnectedTo(el, mainContent)) continue;
+	for (const el of divSectionAsides.filter(c => toAsciiUpper(c.tagName) === 'DIV' && hasDescendantHref.has(c) && mainContent.contains(c))) {
+		if (!el.parentNode) continue;
 		const text = el.textContent?.trim() || '';
 		const words = countWords(text);
 		if (words < 1 || words > 10) continue;

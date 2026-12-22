@@ -184,6 +184,31 @@ export function isDirectTableChild(el: Node, ancestor: Node): boolean {
 	return parent === ancestor;
 }
 
+export function toAsciiUpper(s: string): string {
+	return s.replace(/[a-z]/g, c => c.toUpperCase());
+}
+
+export function toAsciiLower(s: string): string {
+	return s.replace(/[A-Z]/g, c => c.toLowerCase());
+}
+
+// Advance iteratively in pre-order within root so deep trees don't overflow and templates can be skipped.
+export function nextElement(cur: Element, root: Node, descend: boolean): Element | null {
+	if (descend) {
+		const first = cur.firstElementChild;
+		if (first) return first;
+	}
+	let node: Element | null = cur;
+	while (node && node !== root) {
+		const next = node.nextElementSibling;
+		if (next) return next;
+		const parent = node.parentNode;
+		if (!parent || parent === root || parent.nodeType !== 1) return null;
+		node = parent as Element;
+	}
+	return null;
+}
+
 /** Document order without relying on linkedom's cross-parent compareDocumentPosition. */
 export function isNodeBefore(node: Node, other: Node): boolean {
 	if (node === other) return false;
