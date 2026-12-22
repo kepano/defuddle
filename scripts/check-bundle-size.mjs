@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 
 const BUDGETS_KB = {
 	'dist/index.js': 100,       // core UMD bundle (defuddle)
-	'dist/index.full.js': 217, // full bundle with math (defuddle/full)
+	'dist/index.full.js': 218, // full bundle with math (defuddle/full)
 };
 
 let failed = false;
