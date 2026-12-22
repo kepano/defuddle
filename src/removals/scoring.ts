@@ -1,7 +1,108 @@
-import { FOOTNOTE_INLINE_REFERENCES, BLOCK_ELEMENTS_SELECTOR, FOOTNOTE_LIST_SELECTORS } from '../constants';
+import { BLOCK_ELEMENTS, FOOTNOTE_INLINE_REFERENCES, FOOTNOTE_LIST_SELECTORS } from '../constants';
 import { DebugRemoval } from '../types';
 import { textPreview, countWords, logDebug } from '../utils';
 import { getClassName } from '../utils/dom';
+
+const BLOCK_ELEMENTS_UPPER = new Set(BLOCK_ELEMENTS.map(t => t.toUpperCase()));
+const CONTENT_PROTECTED_TAGS = new Set(['PRE', 'TABLE', 'FIGURE', 'PICTURE']);
+const HEADING_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
+const CONTENT_ROLES = new Set(['article', 'main', 'contentinfo']);
+const FOOTNOTE_LIST_CONTAINER_SELECTORS = 'div.footnote, div.footnotes, section.footnotes';
+const ASCII_LOWER_RE = /[a-z]/g;
+const ASCII_UPPER_RE = /[A-Z]/;
+
+function toAsciiUpper(s: string): string {
+	return s.replace(ASCII_LOWER_RE, c => c.toUpperCase());
+}
+
+function isXmlDocument(doc: Document | Element): boolean {
+	const ownerDoc = (doc.nodeType === 9 ? doc : doc.ownerDocument) as Document | null;
+	return Boolean(ownerDoc?.contentType && ownerDoc.contentType !== 'text/html');
+}
+
+function selectorTag(el: Element, isXml: boolean): string {
+	const tag = el.tagName;
+	return isXml ? (ASCII_UPPER_RE.test(tag) ? '' : toAsciiUpper(tag)) : toAsciiUpper(tag);
+}
+
+function collectFootnoteListElements(
+	root: Document | Element,
+	isDoc: boolean,
+	footnoteListSet: Set<Element>,
+	footnoteListAncestors: Set<Element>
+): void {
+	try {
+		const lists = root.querySelectorAll(FOOTNOTE_LIST_SELECTORS);
+		for (let i = 0; i < lists.length; i++) {
+			const el = lists[i];
+			footnoteListSet.add(el);
+			for (let cur = el.parentElement; cur && !footnoteListAncestors.has(cur); cur = cur.parentElement) {
+				footnoteListAncestors.add(cur);
+			}
+		}
+		if (!isDoc && (root as Element).closest(FOOTNOTE_LIST_CONTAINER_SELECTORS)) {
+			const ols = root.querySelectorAll('ol');
+			for (let i = 0; i < ols.length; i++) {
+				footnoteListSet.add(ols[i]);
+			}
+		}
+	} catch (e) {}
+}
+
+function hasDescendantTag(root: Element, tags: Set<string>, isXml: boolean): boolean {
+	const stack: Element[] = root.firstElementChild ? [root.firstElementChild] : [];
+	while (stack.length > 0) {
+		const el = stack.pop()!;
+		if (el.nextElementSibling) stack.push(el.nextElementSibling);
+		const tag = selectorTag(el, isXml);
+		if (tags.has(tag)) return true;
+		if (tag !== 'TEMPLATE' && el.firstElementChild) {
+			stack.push(el.firstElementChild);
+		}
+	}
+	return false;
+}
+
+function findFirstHeading(root: Element, isXml: boolean): Element | null {
+	const stack: Element[] = root.firstElementChild ? [root.firstElementChild] : [];
+	while (stack.length > 0) {
+		const el = stack.pop()!;
+		if (el.nextElementSibling) stack.push(el.nextElementSibling);
+		const tag = selectorTag(el, isXml);
+		if (HEADING_TAGS.has(tag)) return el;
+		if (tag !== 'TEMPLATE' && el.firstElementChild) {
+			stack.push(el.firstElementChild);
+		}
+	}
+	return null;
+}
+
+function collectHeadings(root: Element, isXml: boolean): Element[] {
+	const out: Element[] = [];
+	const stack: Element[] = root.firstElementChild ? [root.firstElementChild] : [];
+	while (stack.length > 0) {
+		const el = stack.pop()!;
+		if (el.nextElementSibling) stack.push(el.nextElementSibling);
+		const tag = selectorTag(el, isXml);
+		if (HEADING_TAGS.has(tag)) {
+			out.push(el);
+		}
+		if (tag !== 'TEMPLATE' && el.firstElementChild) {
+			stack.push(el.firstElementChild);
+		}
+	}
+	return out;
+}
+
+function countCommas(text: string): number {
+	let count = 0;
+	let pos = text.indexOf(',');
+	while (pos !== -1) {
+		count++;
+		pos = text.indexOf(',', pos + 1);
+	}
+	return count;
+}
 
 const contentIndicators = [
 	'admonition',
@@ -123,8 +224,13 @@ export interface ContentScore {
 	element: Element;
 }
 
+export interface ScoreFootnoteContext {
+	footnoteRefAncestors: Set<Element>;
+	footnoteListAncestors: Set<Element>;
+}
+
 export class ContentScorer {
-	static scoreElement(element: Element): number {
+	static scoreElement(element: Element, footnoteContext?: ScoreFootnoteContext): number {
 		let score = 0;
 
 		// Text density
@@ -171,10 +277,14 @@ export class ContentScorer {
 		}
 
 		// Check for footnotes/references
-		const hasFootnotes = element.querySelector(FOOTNOTE_INLINE_REFERENCES);
+		const hasFootnotes = footnoteContext
+			? footnoteContext.footnoteRefAncestors.has(element) && Boolean(element.querySelector(FOOTNOTE_INLINE_REFERENCES))
+			: Boolean(element.querySelector(FOOTNOTE_INLINE_REFERENCES));
 		if (hasFootnotes) score += 10;
 
-		const hasFootnotesList = element.querySelector(FOOTNOTE_LIST_SELECTORS);
+		const hasFootnotesList = footnoteContext
+			? footnoteContext.footnoteListAncestors.has(element) && Boolean(element.querySelector(FOOTNOTE_LIST_SELECTORS))
+			: Boolean(element.querySelector(FOOTNOTE_LIST_SELECTORS));
 		if (hasFootnotesList) score += 10;
 
 		// Check for nested tables (penalize)
@@ -249,54 +359,83 @@ export class ContentScorer {
 		// Track all elements to be removed
 		const elementsToRemove = new Map<Element, number>();
 
-		// Get all block elements
-		const blockElements = Array.from(doc.querySelectorAll(BLOCK_ELEMENTS_SELECTOR));
-
-		// Process each block element
-		blockElements.forEach(element => {
-			// Skip elements that are already marked for removal
-			if (elementsToRemove.has(element)) {
-				return;
+		// Precompute ancestors of mainContent so el.contains(mainContent) is O(1)
+		const mainAncestors = new Set<Element>();
+		if (mainContent) {
+			for (let cur: Element | null = mainContent; cur; cur = cur.parentElement) {
+				mainAncestors.add(cur);
 			}
+		}
 
-			// Skip ancestors of mainContent to avoid disconnecting it
-			if (mainContent && element.contains(mainContent)) {
-				return;
+		const isDoc = doc.nodeType === 9;
+		const isXml = isXmlDocument(doc);
+		let rootProtected = false;
+		if (!isDoc) {
+			const root = doc as Element;
+			for (let cur: Element | null = root; cur; cur = cur.parentElement) {
+				const t = selectorTag(cur, isXml);
+				if (t === 'PRE' || t === 'TD' || t === 'TH' || cur.hasAttribute('data-defuddle')) {
+					rootProtected = true;
+					break;
+				}
 			}
-
-			// Skip elements inside code blocks — they are code structure, not page navigation
-			if (element.closest('pre')) {
-				return;
+			if (!rootProtected) {
+				try {
+					if (root.closest(FOOTNOTE_LIST_SELECTORS)) {
+						rootProtected = true;
+					}
+				} catch (e) {}
 			}
+		}
 
-			// Skip elements inside defuddle extractor output
-			if (element.closest('[data-defuddle]')) {
-				return;
+		if (!rootProtected) {
+			// Precompute footnote list containers and their ancestors once
+			const footnoteListSet = new Set<Element>();
+			const footnoteListAncestors = new Set<Element>();
+			collectFootnoteListElements(doc, isDoc, footnoteListSet, footnoteListAncestors);
+
+			const first = isDoc ? (doc as Document).documentElement : doc.firstElementChild;
+			const stack: Element[] = first ? [first] : [];
+			while (stack.length > 0) {
+				const el = stack.pop()!;
+				if (el.nextElementSibling) {
+					stack.push(el.nextElementSibling);
+				}
+
+				const tag = selectorTag(el, isXml);
+				if (
+					tag === 'PRE' ||
+					tag === 'TD' ||
+					tag === 'TH' ||
+					el.hasAttribute('data-defuddle') ||
+					footnoteListSet.has(el)
+				) {
+					continue;
+				}
+
+				let removed = false;
+				if (BLOCK_ELEMENTS_UPPER.has(tag) && !mainAncestors.has(el)) {
+					let containsFootnoteList = false;
+					if (footnoteListAncestors.has(el)) {
+						try {
+							containsFootnoteList = Boolean(el.querySelector(FOOTNOTE_LIST_SELECTORS));
+						} catch (e) {}
+					}
+					if (!containsFootnoteList) {
+						const score = ContentScorer.evaluateBlockForRemoval(el, isXml);
+						if (score < 0) {
+							elementsToRemove.set(el, score);
+							removed = true;
+						}
+					}
+				}
+
+				// Skip template contents (inert in querySelectorAll) and subtrees removed outside debug mode.
+				if ((!removed || debug) && tag !== 'TEMPLATE' && el.firstElementChild) {
+					stack.push(el.firstElementChild);
+				}
 			}
-
-			// Skip elements inside table cells — a cell's content is structural, not a
-			// standalone navigation block, and removing individual cells leaves the table
-			// malformed. The table element itself is still scored as a whole, so genuine
-			// navigation tables are still removed. Common-word navigation indicators such
-			// as "header" otherwise strip legitimate cells (e.g. cppreference's
-			// "Defined in header <cstddef>" declaration rows, #284).
-			if (element.closest('td, th')) {
-				return;
-			}
-
-			// Skip elements that are likely to be content
-			if (ContentScorer.isLikelyContent(element)) {
-				return;
-			}
-
-			// Score the element based on various criteria
-			const score = ContentScorer.scoreNonContentBlock(element);
-
-			// If the score is below the threshold, mark for removal
-			if (score < 0) {
-				elementsToRemove.set(element, score);
-			}
-		});
+		}
 
 		// Remove all collected elements in a single pass
 		elementsToRemove.forEach((score, el) => {
@@ -318,13 +457,15 @@ export class ContentScorer {
 	}
 
 	/**
-	 * Determines if an element is likely to be content based on its structure and attributes.
+	 * Combined likely-content check + non-content scoring that reuses textContent,
+	 * word count, heading collection, link list, social check, and card-grid check.
+	 * Returns 0 when the element should be kept, or a negative score when removable.
 	 */
-	private static isLikelyContent(element: Element): boolean {
+	private static evaluateBlockForRemoval(element: Element, isXml: boolean): number {
 		// Check if the element has a role that indicates content
 		const role = element.getAttribute('role');
-		if (role && ['article', 'main', 'contentinfo'].includes(role)) {
-			return true;
+		if (role && CONTENT_ROLES.has(role)) {
+			return 0;
 		}
 
 		// Check if the element has a class or id that indicates content
@@ -333,50 +474,52 @@ export class ContentScorer {
 
 		for (const indicator of contentIndicators) {
 			if (className.includes(indicator) || id.includes(indicator)) {
-				return true;
+				return 0;
 			}
 		}
 
 		// Elements containing code blocks, tables, or figures are likely content
-		if (element.querySelector('pre, table, figure, picture')) {
-			return true;
+		if (hasDescendantTag(element, CONTENT_PROTECTED_TAGS, isXml)) {
+			return 0;
 		}
 
 		const text = element.textContent || '';
 		const words = countWords(text);
 
-		// Heading wrappers — elements whose only content is a heading tag
-		// (common in page builders like Elementor). These are section headings,
-		// not widgets, even if the wrapper class contains "widget".
-		// Exclude navigation headings (e.g. "Related articles") and ToC labels.
-		const headingChild = element.querySelector('h1, h2, h3, h4, h5, h6');
-		if (headingChild) {
-			const headingText = (headingChild.textContent || '').trim();
+		// Very small elements are never removed (scoreNonContentBlock returns 0 for words < 3)
+		if (words < 3) {
+			return 0;
+		}
+
+		// Heading wrapper check: stop at the first heading; only collect all headings when words < 1000.
+		const headings = words < 1000 ? collectHeadings(element, isXml) : null;
+		const firstHeading = headings ? (headings[0] ?? null) : findFirstHeading(element, isXml);
+		if (firstHeading) {
+			const headingText = (firstHeading.textContent || '').trim();
 			if (headingText && headingText === text.trim()) {
 				const headingLower = headingText.toLowerCase();
 				if (!navigationHeadingPattern.test(headingLower) &&
 					!tocHeadingPattern.test(headingLower)) {
-					return true;
+					return 0;
 				}
 			}
 		}
 
-		// Check for headings that signal non-content sections (e.g. "Related articles")
-		// even if the element has enough text/paragraphs to otherwise look like content.
-		// Skip very large elements (1000+ words) as they are likely page-level wrappers.
-		// Also skip elements that contain a non-navigation <h1>: the page title
-		// marks an article wrapper, and a "Comments" or "Related" subsection inside
-		// it is scored as its own block. Otherwise a short article body is removed
-		// together with its trailing comments section (#460).
-		if (words < 1000) {
-			const headings = element.querySelectorAll('h1, h2, h3, h4, h5, h6');
+		let linkElements: HTMLCollectionOf<Element> | null = null;
+		const getLinks = () => {
+			if (!linkElements) linkElements = element.getElementsByTagName('a');
+			return linkElements;
+		};
+
+		let rejectedByNavHeading = false;
+		if (headings && headings.length > 0) {
 			let hasNavigationHeading = false;
 			let hasTitleHeading = false;
 			for (let i = 0; i < headings.length; i++) {
 				const headingText = (headings[i].textContent || '').toLowerCase().trim();
 				if (navigationHeadingPattern.test(headingText)) {
 					hasNavigationHeading = true;
-				} else if (headingText && headings[i].tagName.toLowerCase() === 'h1') {
+				} else if (headingText && toAsciiUpper(headings[i].tagName) === 'H1') {
 					hasTitleHeading = true;
 				}
 			}
@@ -386,100 +529,49 @@ export class ContentScorer {
 
 			if (hasNavigationHeading) {
 				if (words < 200) {
-					return false;
-				}
-				// Larger sections (e.g. card grids) are also non-content
-				// if they have high link density
-				const linkCount = element.getElementsByTagName('a').length;
-				const linkDensity = linkCount / (words || 1);
-				if (linkDensity > 0.2) {
-					return false;
+					rejectedByNavHeading = true;
+				} else {
+					const linkCount = getLinks().length;
+					const linkDensity = linkCount / (words || 1);
+					if (linkDensity > 0.2) {
+						rejectedByNavHeading = true;
+					}
 				}
 			}
 		}
 
-		// Article card listing detection: blocks with many headings and images
-		// but very little prose per heading are likely article card grids
-		// (e.g. "related articles", "more stories"), not single-article content.
-		// Also checked in scoreNonContentBlock as a score penalty for elements
-		// that pass the content checks above but still look like card grids.
-		if (ContentScorer.isCardGrid(element, words)) {
-			return false;
-		}
+		const cardGrid = headings ? ContentScorer.isCardGrid(element, words, headings) : false;
 
-		// Small elements containing social media profile links are likely
-		// author bios or social widgets, not article content.
+		let hasSocialProfile = false;
 		if (words < 80) {
-			const links = element.getElementsByTagName('a');
+			const links = getLinks();
 			for (let i = 0; i < links.length; i++) {
 				const href = (links[i].getAttribute('href') || '').toLowerCase();
 				if (socialProfilePattern.test(href)) {
-					return false;
+					hasSocialProfile = true;
+					break;
 				}
 			}
 		}
 
-		const paragraphs = element.getElementsByTagName('p').length;
-		const listItems = element.getElementsByTagName('li').length;
-		const contentBlocks = paragraphs + listItems;
-
-		// If the element has a significant amount of text and paragraphs/list items, it's likely content
-		if (words > 50 && contentBlocks > 1) {
-			return true;
-		}
-
-		// Check for elements with significant text content, even if they don't have many paragraphs
-		if (words > 100) {
-			return true;
-		}
-
-		// Check for elements with text content and some paragraphs/list items
-		if (words > 30 && contentBlocks > 0) {
-			return true;
-		}
-
-		// Prose text with sentence-ending punctuation and low link density is
-		// likely content even without <p> tags (e.g. transcript segments using divs/spans)
-		if (words >= 10 && /[.?!]/.test(text)) {
-			const linkCount = element.getElementsByTagName('a').length;
-			const linkDensity = linkCount / words;
-			if (linkDensity < 0.1) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	/**
-	 * Scores a block element based on various criteria to determine if it's likely not content.
-	 * Returns a negative score if the element is likely not content, a positive score if it is.
-	 */
-	private static scoreNonContentBlock(element: Element): number {
-		// Skip footnote list elements and their descendants
-		try {
-			if (element.matches(FOOTNOTE_LIST_SELECTORS) ||
-				element.querySelector(FOOTNOTE_LIST_SELECTORS) ||
-				element.closest(FOOTNOTE_LIST_SELECTORS)) {
+		if (!rejectedByNavHeading && !cardGrid && !hasSocialProfile) {
+			if (words > 100) {
 				return 0;
 			}
-		} catch (e) {}
+			const paragraphs = element.getElementsByTagName('p').length;
+			const listItems = element.getElementsByTagName('li').length;
+			const contentBlocks = paragraphs + listItems;
 
-		let score = 0;
-
-		// Get text content
-		const text = element.textContent || '';
-		const words = countWords(text);
-
-		// Skip very small elements
-		if (words < 3) {
-			return 0;
+			if ((words > 50 && contentBlocks > 1) || (words > 30 && contentBlocks > 0)) {
+				return 0;
+			}
+			if (words >= 10 && /[.?!]/.test(text) && getLinks().length / words < 0.1) {
+				return 0;
+			}
 		}
 
-		// Comma counting — prose has commas, navigation/boilerplate doesn't.
-		// This counterbalances negative signals from navigation indicators.
-		const commas = text.split(/,/).length - 1;
-		score += commas;
+		// Score as non-content block, reusing already-computed data
+		let score = countCommas(text);
 
 		const textLower = text.toLowerCase();
 		let indicatorMatches = 0;
@@ -490,21 +582,16 @@ export class ContentScorer {
 		}
 		score -= indicatorMatches * 10;
 
-		// Check for high link density (navigation)
-		const linkElements = element.getElementsByTagName('a');
-		const links = linkElements.length;
-		const linkDensity = links / (words || 1);
-		if (linkDensity > 0.5) {
+		const links = getLinks();
+		const linkCount = links.length;
+		if (linkCount / words > 0.5) {
 			score -= 15;
 		}
 
-		// Check for high link text ratio (e.g. card groups, nav sections)
-		// Requires multiple links to avoid penalizing content paragraphs
-		// that happen to be wrapped in a single link
-		if (links > 1 && words < 80) {
+		if (linkCount > 1 && words < 80) {
 			let linkTextLength = 0;
-			for (let i = 0; i < linkElements.length; i++) {
-				linkTextLength += (linkElements[i].textContent || '').length;
+			for (let i = 0; i < linkCount; i++) {
+				linkTextLength += (links[i].textContent || '').length;
 			}
 			const totalTextLength = text.length;
 			if (totalTextLength > 0 && linkTextLength / totalTextLength > 0.8) {
@@ -512,41 +599,24 @@ export class ContentScorer {
 			}
 		}
 
-		// Check for list structure (navigation)
 		const lists = element.getElementsByTagName('ul').length + element.getElementsByTagName('ol').length;
-		if (lists > 0 && links > lists * 3) {
+		if (lists > 0 && linkCount > lists * 3) {
 			score -= 10;
 		}
 
-		// Check for social media profile links (author bios, social widgets)
-		if (words < 80) {
-			const elLinks = element.getElementsByTagName('a');
-			for (let i = 0; i < elLinks.length; i++) {
-				const href = (elLinks[i].getAttribute('href') || '').toLowerCase();
-				if (socialProfilePattern.test(href)) {
-					score -= 15;
-					break;
-				}
-			}
+		if (hasSocialProfile) {
+			score -= 15;
 		}
 
-		// Penalize very small blocks that look like standalone author bylines with dates
-		// e.g. "By Author Name · March 4, 2026". Requires both an author attribution
-		// and a date to avoid false positives.
 		if (words < 15) {
 			if (bylinePattern.test(text) && datePattern.test(text)) {
 				score -= 10;
 			}
 		}
 
-		// Penalize blocks that look like article card grids
-		if (ContentScorer.isCardGrid(element, words)) {
+		if (cardGrid) {
 			score -= 15;
 		}
-
-		// Check for specific class patterns that indicate non-content
-		const className = getClassName(element).toLowerCase();
-		const id = element.id.toLowerCase();
 
 		for (const pattern of nonContentPatterns) {
 			if (className.includes(pattern) || id.includes(pattern)) {
@@ -561,17 +631,25 @@ export class ContentScorer {
 	 * Detects article card grids: blocks with 3+ headings and 2+ images
 	 * but very little prose per heading.
 	 */
-	private static isCardGrid(element: Element, words: number): boolean {
+	private static isCardGrid(element: Element, words: number, allHeadings: Element[]): boolean {
 		if (words < 3 || words >= 500) return false;
-		const headings = element.querySelectorAll('h2, h3, h4');
-		if (headings.length < 3) return false;
-		const images = element.querySelectorAll('img');
-		if (images.length < 2) return false;
+		let hCount = 0;
 		let headingWordCount = 0;
-		for (let i = 0; i < headings.length; i++) {
-			headingWordCount += countWords(headings[i].textContent || '');
+		for (let i = 0; i < allHeadings.length; i++) {
+			const t = toAsciiUpper(allHeadings[i].tagName);
+			if (t === 'H2' || t === 'H3' || t === 'H4') {
+				hCount++;
+			}
 		}
-		const prosePerHeading = (words - headingWordCount) / headings.length;
+		if (hCount < 3) return false;
+		if (element.querySelectorAll('img').length < 2) return false;
+		for (let i = 0; i < allHeadings.length; i++) {
+			const t = toAsciiUpper(allHeadings[i].tagName);
+			if (t === 'H2' || t === 'H3' || t === 'H4') {
+				headingWordCount += countWords(allHeadings[i].textContent || '');
+			}
+		}
+		const prosePerHeading = (words - headingWordCount) / hCount;
 		return prosePerHeading < 20;
 	}
 }
