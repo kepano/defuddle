@@ -123,39 +123,59 @@ export function findSmallImages(doc: Document, debug: boolean): Set<string> {
 	return smallImages;
 }
 
-export function removeSmallImages(doc: Document, smallImages: Set<string>, debug: boolean) {
+function shouldRemoveSmallImage(element: Element, tag: string, smallImages: Set<string>): boolean {
+	// Remove images with no source information at all (broken/empty images)
+	// or unresolvable base64 placeholder images (e.g. lazy-loaded images
+	// where JS never ran to inject the real URL)
+	if (tag === 'img') {
+		const src = element.getAttribute('src') || '';
+		const hasAltSrc =
+			element.getAttribute('srcset') ||
+			element.getAttribute('data-src') ||
+			element.getAttribute('data-srcset') ||
+			element.getAttribute('data-lazy-src') ||
+			element.getAttribute('data-original');
+		if (!src && !hasAltSrc) {
+			return true;
+		}
+		// Base64 placeholder with no alternative source — unresolvable.
+		// Skip images inside <picture>; the picture transform will
+		// resolve them from <source> srcsets.
+		if (!hasAltSrc && !element.closest('picture') && isBase64Placeholder(src)) {
+			return true;
+		}
+	}
+	const identifier = getElementIdentifier(element);
+	return Boolean(identifier && smallImages.has(identifier));
+}
+
+export function hasRemovableSmallImageAncestor(element: Element, smallImages: Set<string>): boolean {
+	for (let current: Element | null = element; current; current = current.parentElement) {
+		const tag = current.tagName.toLowerCase();
+		if ((tag === 'img' || tag === 'svg') && shouldRemoveSmallImage(current, tag, smallImages)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+function getElementsByTagNameSafe(root: Document | Element, tag: string): ArrayLike<Element> {
+	// Named controls inside <form> can shadow form.getElementsByTagName in browsers.
+	if (typeof root.getElementsByTagName === 'function') {
+		return root.getElementsByTagName(tag);
+	}
+	const ownerDoc = root.nodeType === 9 ? root as Document : (root as Element).ownerDocument;
+	const proto = (ownerDoc?.defaultView?.Element ?? (typeof Element !== 'undefined' ? Element : undefined))?.prototype;
+	return proto ? proto.getElementsByTagName.call(root, tag) : [];
+}
+
+export function removeSmallImages(doc: Document | Element, smallImages: Set<string>, debug: boolean) {
 	let removedCount = 0;
 
 	['img', 'svg'].forEach(tag => {
-		const elements = doc.getElementsByTagName(tag);
+		const elements = getElementsByTagNameSafe(doc, tag);
 		Array.from(elements).forEach(element => {
-			// Remove images with no source information at all (broken/empty images)
-			// or unresolvable base64 placeholder images (e.g. lazy-loaded images
-			// where JS never ran to inject the real URL)
-			if (tag === 'img') {
-				const src = element.getAttribute('src') || '';
-				const hasAltSrc =
-					element.getAttribute('srcset') ||
-					element.getAttribute('data-src') ||
-					element.getAttribute('data-srcset') ||
-					element.getAttribute('data-lazy-src') ||
-					element.getAttribute('data-original');
-				if (!src && !hasAltSrc) {
-					element.remove();
-					removedCount++;
-					return;
-				}
-				// Base64 placeholder with no alternative source — unresolvable.
-				// Skip images inside <picture>; the picture transform will
-				// resolve them from <source> srcsets.
-				if (!hasAltSrc && !element.closest('picture') && isBase64Placeholder(src)) {
-					element.remove();
-					removedCount++;
-					return;
-				}
-			}
-			const identifier = getElementIdentifier(element);
-			if (identifier && smallImages.has(identifier)) {
+			if (shouldRemoveSmallImage(element, tag, smallImages)) {
 				element.remove();
 				removedCount++;
 			}

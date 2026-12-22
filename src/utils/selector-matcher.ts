@@ -161,20 +161,22 @@ function matchesCompiled(matcher: SelectorMatcher, el: Element): boolean {
 	return false;
 }
 
-export function querySelectorList(doc: Document, matcher: SelectorMatcher): Element[] {
+// Same elements, in the same order, as root.querySelectorAll(selectors.join(','))
+export function querySelectorList(root: Document | Element, matcher: SelectorMatcher): Element[] {
+	const doc = root.nodeType === 9 ? root as Document : (root as Element).ownerDocument;
 	if (!isLinkedomDocument(doc) || (doc.contentType && doc.contentType !== 'text/html')) {
-		return Array.from(doc.querySelectorAll(matcher.selector));
+		return Array.from(root.querySelectorAll(matcher.selector));
 	}
-	const fallback = matcher.fallback ? new Set(doc.querySelectorAll(matcher.fallback)) : null;
+	const fallback = matcher.fallback ? new Set(root.querySelectorAll(matcher.fallback)) : null;
 	const result: Element[] = [];
-	let current: Element | null = doc.firstElementChild;
+	let current: Element | null = root.firstElementChild;
 	while (current) {
 		if (fallback?.has(current) || matchesCompiled(matcher, current)) result.push(current);
 		// Linkedom exposes <template> children to firstElementChild while querySelectorAll skips them.
 		let next: Element | null = current.localName === 'template' ? null : current.firstElementChild;
 		if (!next) {
 			let node: Node | null = current;
-			while (node && node !== doc) {
+			while (node && node !== root) {
 				const sibling = (node as Element).nextElementSibling;
 				if (sibling) {
 					next = sibling;
