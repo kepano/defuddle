@@ -87,6 +87,10 @@ export function removeBySelector(doc: Document, debug: boolean, removeExact: boo
 				if (el.matches(HIDDEN_EXACT_SELECTOR) && hasResponsiveShowClass(getClassName(el))) {
 					return;
 				}
+				// ASP.NET WebForms wrap the whole page in one form.
+				if (el.tagName === 'FORM' && el.querySelector('h1, main, article, [role="main"]')) {
+					return;
+				}
 				elementsToRemove.set(el, { type: 'exact' });
 				exactSelectorCount++;
 			}
