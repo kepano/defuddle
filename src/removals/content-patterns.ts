@@ -750,6 +750,9 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 			if (isOrContainsHeading(prevSibling)) continue;
 			const prevText = prevSibling.textContent?.trim() || '';
 			if (prevText.endsWith(':')) continue;
+			// A plain-text list that follows a sentence of prose is part of the article
+			if (prevSibling.tagName === 'P' && /[.!?]$/.test(prevText) && countWords(prevText) > 12
+				&& !list.querySelector('a, time, img, button') && !/\d{4}|\bmin(ute)?s? read\b/i.test(list.textContent || '')) continue;
 		}
 
 		// Every item must be very short (label + value) with no prose
