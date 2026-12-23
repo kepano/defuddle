@@ -74,7 +74,9 @@ export const CONTENT_ELEMENT_SELECTOR = [
 
 // Selectors to be removed
 const HIDDEN_EXACT_SKIP_SELECTORS = [
-	'[hidden]',
+	// hidden="until-found" is collapsed text the reader can still open and
+	// find-in-page can reach (accordions, "read more"), so it is not clutter.
+	'[hidden]:not([hidden="until-found" i])',
 	'[aria-hidden="true"]',
 	'.hidden',
 	'.invisible',
