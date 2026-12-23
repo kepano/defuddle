@@ -1081,6 +1081,22 @@ describe('YouTube default audio language (#410)', () => {
 		expect(pick().languageCode).toBe('en-US');
 	});
 
+	test.each(['audio', 'renderer'])('prefers manual captions in the spoken language over a translated %s default (#506)', location => {
+		const { renderer, pick } = setup();
+		renderer.captionTracks = [{ languageCode: 'zh-Hans' }, { languageCode: 'zh-Hant' }, { languageCode: 'zh-TW' }, { languageCode: 'en-US' }];
+		renderer.audioTracks = [{ audioTrackId: 'en-US.3' }, { audioTrackId: 'zh-TW.4' }];
+		renderer.defaultAudioTrackIndex = 1;
+		(location === 'audio' ? renderer.audioTracks[1] : renderer).defaultCaptionTrackIndex = 3;
+		expect(pick().languageCode).toBe('zh-TW');
+	});
+
+	test('keeps an explicit default in another variant of the spoken language', () => {
+		const { renderer, pick } = setup();
+		renderer.captionTracks = [{ languageCode: 'en-US' }, { languageCode: 'en-GB' }];
+		renderer.audioTracks = [{ audioTrackId: 'en-US.4', defaultCaptionTrackIndex: 1 }];
+		expect(pick().languageCode).toBe('en-GB');
+	});
+
 	test('uses the renderer default when the audio default is invalid', () => {
 		const { renderer, pick } = setup();
 		renderer.audioTracks[0].defaultCaptionTrackIndex = -1;

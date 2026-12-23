@@ -193,16 +193,25 @@ export class YoutubeExtractor extends BaseExtractor {
 		const explicitTrack = audioTrack ?? this.getAudioTracks(playerData)[0];
 		const index = [explicitTrack?.defaultCaptionTrackIndex, renderer.defaultCaptionTrackIndex]
 			.find((value): value is number => this.isIndexOf(value, captionTracks));
-		if (index !== undefined) return captionTracks[index];
+		const explicitCaption = index !== undefined ? captionTracks[index] : undefined;
 
-		// Auto-dubbed videos may have several ASR tracks but no default caption
-		// index. Match the default audio's language (e.g. "ja.4" or "en-US.10"),
-		// preferring a manual track in that family over the auto-generated one.
+		// Match the default audio's language (e.g. "ja.4" or "en-US.10"),
+		// preferring a manual track in that family over an auto-generated one.
 		const audioLanguage = typeof audioTrack?.audioTrackId === 'string'
 			? audioTrack.audioTrackId.split('.')[0] : undefined;
 		const manualTracks = captionTracks.filter((track: any) => track.kind !== 'asr');
-		return this.findPreferredCaptionTrack(manualTracks, audioLanguage)
-			?? this.findPreferredCaptionTrack(captionTracks, audioLanguage);
+		const spokenTrack = this.findPreferredCaptionTrack(manualTracks, audioLanguage);
+
+		// The explicit default can be a translation into the interface language,
+		// so manual captions in the spoken language come first.
+		if (explicitCaption) {
+			const isTranslation = spokenTrack
+				&& this.languageBase(explicitCaption.languageCode) !== this.languageBase(spokenTrack.languageCode);
+			return isTranslation ? spokenTrack : explicitCaption;
+		}
+
+		// Auto-dubbed videos may have several ASR tracks but no default caption index.
+		return spokenTrack ?? this.findPreferredCaptionTrack(captionTracks, audioLanguage);
 	}
 
 	// Without a default audio language, infer the spoken language from ASR.
