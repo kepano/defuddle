@@ -156,7 +156,7 @@ export const EXACT_SELECTORS = [
 	'[role="dialog" i]',
 	'[role="alertdialog" i]',
 	'[role*="complementary" i]',
-	'[class*="pagination" i]',
+	'[class*="pagination" i]:not(:has(p + p))',
 	'.menu',
 	// '#menu', // see issue #106
 	'#siteSub',
