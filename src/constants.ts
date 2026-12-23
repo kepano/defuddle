@@ -198,7 +198,7 @@ export const EXACT_SELECTORS = [
 	'[href="#site-content"]',
 	'[href="#main-content"]',
 	'[href^="#main"]',
-	'[src*="author"]',
+	'[src*="author"]:not(p *):not(figure *)',
 
 	// table of contents
 	'.toc',
