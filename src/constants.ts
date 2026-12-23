@@ -744,7 +744,6 @@ export const PARTIAL_SELECTORS = [
 	'post_info',
 	'post-inline-date',
 	'post-links',
-	'postlist',
 	'post_list',
 	'post_meta',
 	'post-meta',
