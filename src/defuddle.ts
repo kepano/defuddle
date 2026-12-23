@@ -18,6 +18,7 @@ import { findSmallImages, removeSmallImages } from './removals/small-images';
 import { removeHiddenElements } from './removals/hidden';
 import { removeBySelector } from './removals/selectors';
 import { removeByContentPattern, removeEyebrowLabel } from './removals/content-patterns';
+import { findFormNotices, removeFormNotices, FormNotice } from './removals/form-notices';
 import { removeMetadataBlock } from './removals/metadata-block';
 import { getComputedStyle, countWords } from './utils';
 import { parseHTML, serializeHTML, decodeHTMLEntities, getClassName, classOrIdSelector, stripUnsafeElements } from './utils/dom';
@@ -1061,6 +1062,15 @@ export class Defuddle {
 				}
 			});
 
+			// Remember the notices of email forms while their fields still exist. A
+			// site extractor's content is trusted as it is.
+			let formNotices: FormNotice[] = [];
+			profileStep('findFormNotices', () => {
+				if (options.removeContentPatterns && mainContent && !this._pipelineExtractor) {
+					formNotices = findFormNotices(mainContent!);
+				}
+			});
+
 			// Remove hidden elements using computed styles
 			profileStep('removeHiddenElements', () => {
 				if (options.removeHiddenElements) {
@@ -1107,6 +1117,13 @@ export class Defuddle {
 				if (options.removeContentPatterns && mainContent) {
 					const url = this.options.url || this.doc.URL || '';
 					removeByContentPattern(mainContent!, this.debug, url, metadata.title || '', metadata.description || '', debugRemovals);
+				}
+			});
+
+			// Remove the notices whose email field is gone
+			profileStep('removeFormNotices', () => {
+				if (formNotices.length > 0) {
+					removeFormNotices(formNotices, mainContent!, this.debug, debugRemovals);
 				}
 			});
 
