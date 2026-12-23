@@ -118,6 +118,17 @@ const nonContentPatterns = [
 	'widget'
 ];
 
+// The two short advertising patterns. Their letters also sit inside ordinary
+// names ("lead-time", "downloads"), so they only count as whole words.
+const adPatterns = new Set(['ad-', 'ads']);
+
+// Number of words in a class or id that are "ad" or "ads", each counted once.
+// Words end at whitespace, hyphens, underscores and lower-to-upper case changes.
+function countAdWords(className: string, id: string): number {
+	const words = `${className} ${id}`.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[\s_-]+/);
+	return ['ad', 'ads'].filter(word => words.includes(word)).length;
+}
+
 export interface ContentScore {
 	score: number;
 	element: Element;
@@ -548,10 +559,16 @@ export class ContentScorer {
 		const className = getClassName(element).toLowerCase();
 		const id = element.id.toLowerCase();
 
+		let adMatches = 0;
 		for (const pattern of nonContentPatterns) {
 			if (className.includes(pattern) || id.includes(pattern)) {
-				score -= 8;
+				if (adPatterns.has(pattern)) adMatches++;
+				else score -= 8;
 			}
+		}
+		// Never more than the substring matches, so no block is penalized more than before
+		if (adMatches > 0) {
+			score -= 8 * Math.min(adMatches, countAdWords(getClassName(element), element.id));
 		}
 
 		return score;
