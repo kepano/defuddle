@@ -223,4 +223,47 @@ describe('Boilerplate model runtime', () => {
 		expect(article.querySelector('pre')).not.toBeNull();
 		expect(article.querySelector('#LoopsAndFeedback')).not.toBeNull();
 	});
+
+	test('keeps blockquote children and images between kept prose, and extracts review/upsell/card features', () => {
+		const html = `<!doctype html><html><body><main>
+			<p>Opening paragraph with enough prose words and punctuation to establish the article body clearly.</p>
+			<blockquote>
+				<p>A quoted passage with enough words to be kept cleanly in the middle of the article.</p>
+				<p class="related"><a href="/c">Attribution link</a></p>
+			</blockquote>
+			<p>Another body paragraph with enough prose words and punctuation immediately before the book card.</p>
+			<div class="book-card">
+				<div><img src="/cover.webp" alt="Book Cover" width="220" height="319"></div>
+				<p>Closing paragraph with enough prose words and punctuation right after the book cover image.</p>
+			</div>
+			<div id="customer-reviews">
+				<h2>Customer reviews</h2>
+				<p>Rated 5.0 out of 5 stars. Verified Purchase. Great product!</p>
+			</div>
+			<div class="upsell-box">
+				<p>Customers also bought these similar items.</p>
+			</div>
+		</main></body></html>`;
+
+		const doc = parseDocument(html, 'https://example.com/item');
+		const main = doc.querySelector('main')!;
+		const idx = (name: (typeof BOILERPLATE_FEATURE_NAMES)[number]) => BOILERPLATE_FEATURE_NAMES.indexOf(name);
+		const { blocks } = extractBoilerplateBlocks(main, { url: 'https://example.com/item' });
+
+		const rev = blocks.find(b => b.el.id === 'customer-reviews')!;
+		expect(rev.features[idx('is_review_container')]).toBe(2);
+		expect(rev.features[idx('has_review_rating_text')]).toBe(1);
+
+		const upsell = blocks.find(b => b.el.className === 'upsell-box')!;
+		expect(upsell.features[idx('has_upsell_cue')]).toBe(1);
+
+		// Model that drops short blocks (words <= 5), which would otherwise drop the blockquote attribution & image div
+		const wordsIdx = idx('words');
+		const model = decodeBoilerplateModel(encodeTestModel([
+			{ f: [wordsIdx], t: [5], l: [-1], r: [-2], v: [-2.0, 2.0] },
+		], 0.5));
+		removeBoilerplate(main, { url: 'https://example.com/item', model });
+		expect(main.querySelector('blockquote p.related')).not.toBeNull();
+		expect(main.querySelector('img[alt="Book Cover"]')).not.toBeNull();
+	});
 });

@@ -56,9 +56,13 @@ export const BOILERPLATE_FEATURE_NAMES = [
 	'tok_breadcrumb',
 	'tok_tag',
 	'tok_content',
-	// Grid/page context & commerce/section cues (4)
+	// Grid/page context & commerce/section cues (8)
 	'same_sig_group_word_share',
 	'main_prose_ratio',
 	'tok_commerce_ui',
 	'has_boilerplate_heading',
+	'is_review_container',
+	'has_review_rating_text',
+	'has_upsell_cue',
+	'anc_sig_group_word_share',
 ] as const;

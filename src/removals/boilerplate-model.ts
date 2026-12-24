@@ -5,7 +5,7 @@ import { getClassName } from '../utils/dom';
 import { BOILERPLATE_MODEL_B64 } from './boilerplate-model-data';
 
 // Keep in sync with BOILERPLATE_FEATURE_NAMES in boilerplate-features.ts
-export const NUM_BOILERPLATE_FEATURES = 54;
+export const NUM_BOILERPLATE_FEATURES = 58;
 
 const MAGIC = 0x424d4644; // 'DFMB' little-endian
 const MODEL_VERSION = 2;
@@ -45,30 +45,28 @@ export interface BoilerplateOptions {
 }
 
 const tagSet = (s: string) => new Set(s.split(' '));
+const HEADING_STR = 'H1 H2 H3 H4 H5 H6';
+const LANDMARK_STR = 'ASIDE NAV HEADER FOOTER';
+const CONTAINER_STR = `DIV SECTION ARTICLE MAIN ${LANDMARK_STR}`;
 const SKIP_TAGS = tagSet('SCRIPT STYLE NOSCRIPT TEMPLATE');
-const HEADING_TAGS = tagSet('H1 H2 H3 H4 H5 H6');
+const HEADING_TAGS = tagSet(HEADING_STR);
 const MEDIA_TAGS = tagSet('IMG PICTURE VIDEO SVG');
 const INPUT_TAGS = tagSet('INPUT SELECT TEXTAREA');
-const PROSE_LEAF_TAGS = tagSet('P LI TD TH BLOCKQUOTE FIGCAPTION H1 H2 H3 H4 H5 H6');
-const CONTAINER_TAGS = tagSet('DIV SECTION ARTICLE MAIN ASIDE HEADER FOOTER NAV');
-const CANDIDATE_BLOCK_TAGS = tagSet('DIV SECTION ARTICLE MAIN ASIDE HEADER FOOTER NAV P H1 H2 H3 H4 H5 H6 UL OL LI DL DT DD BLOCKQUOTE FIGURE FIGCAPTION TABLE FORM FIELDSET DETAILS ADDRESS');
-const LANDMARK_TAGS = tagSet('ASIDE NAV HEADER FOOTER');
+const PROSE_LEAF_TAGS = tagSet(`P LI TD TH BLOCKQUOTE FIGCAPTION ${HEADING_STR}`);
+const CONTAINER_TAGS = tagSet(CONTAINER_STR);
+const CANDIDATE_BLOCK_TAGS = tagSet(`${CONTAINER_STR} P ${HEADING_STR} UL OL LI DL DT DD BLOCKQUOTE FIGURE FIGCAPTION TABLE FORM FIELDSET DETAILS ADDRESS`);
+const LANDMARK_TAGS = tagSet(LANDMARK_STR);
 const LANDMARK_ROLES = tagSet('complementary navigation banner contentinfo');
 const MATH_CLASSES = 'katex MathJax MathJax_Display MathJax_SVG'.split(' ');
 const CLUTTER_TOKEN_MASK = 0xff; // bits 0..7: ad, nav, related, social, comment, newsletter, author, breadcrumb
-const BOILERPLATE_HEADING_RE = /^(?:related(?:\s+(?:stories|articles|posts|reading|news|links|content|items|products))?|explore\s+related\b.*|more\s+(?:news|stories|articles|posts|from\b.*)|recommended|read\s+(?:more|next)|further\s+reading|about\s+the\s+author|editorial\s+(?:contact|reviews?)|subscribe|newsletter|leave\s+a\s+(?:comment|reply)|jump\s+to|table\s+of\s+contents|contents|latest\s+on\b.*|top\s+comment\b.*|see\s+also|share\b.*|tags?|categories|trending|customer\s+reviews?|customers\s+say|most\s+helpful\b.*|sort\s+(?:and|&)\s+filter|you\s+may\s+also\s+like|similar\s+(?:items|products))$/i;
+const REVIEW_CONTAINER_RE = /(?:^|[^a-z])(?:(?:customer|product|global|individual|tab|woocommerce)[-_]?reviews?|reviews?[-_](?:list|section|container|wrapper|panel|col|preview|content|widget))(?:$|[^a-z])/i;
+const REVIEW_TEXT_RE = /\b(?:out of 5|verified purchase|found this (?:review )?helpful|(?:customer|global) ratings?|reviewed in\b|reviews? for this item)/i;
+const UPSELL_TEXT_RE = /\b(?:products? related to|customers? (?:also|frequently) (?:bought|viewed)|people who viewed|similar (?:items|products|books)|you may also (?:like|enjoy)|sponsored products|frequently bought together|accessories & matching)\b/i;
+const BOILERPLATE_HEADING_RE = /^(?:related(?: (?:stories|articles|posts|reading|news|links|content|items|products|books|insights))?|explore related\b.*|more (?:news|stories|articles|posts|like this|from\b.*)|recommended(?: (?:for you|products|items))?|read (?:more|next)|further reading|about the author|editorial (?:contact|reviews?)|subscribe|newsletter|leave a (?:comment|reply)|jump to|(?:table of )?contents|latest on\b.*|top comment\b.*|see also|share\b.*|tags?|categories|trending|(?:\d+ )?customer reviews?|customers say\b.*|(?:\d+ )?reviews? for\b.*|most helpful\b.*|sort (?:and|&) filter|this is what customers\b.*)$/i;
 
-const TAG_BUCKET_MAP: Record<string, number> = {
-	P: 0,
-	H1: 1, H2: 1,
-	H3: 2, H4: 2, H5: 2, H6: 2,
-	UL: 3, OL: 3, DL: 3,
-	LI: 4, DT: 4, DD: 4,
-	BLOCKQUOTE: 5, FIGURE: 5, FIGCAPTION: 5,
-	TABLE: 6, TR: 6, TD: 6,
-	DIV: 7, SECTION: 7, ARTICLE: 7, MAIN: 7,
-	ASIDE: 8, HEADER: 8, FOOTER: 8, NAV: 8,
-};
+const TAG_BUCKET_MAP: Record<string, number> = {};
+['P', 'H1 H2', 'H3 H4 H5 H6', 'UL OL DL', 'LI DT DD', 'BLOCKQUOTE FIGURE FIGCAPTION', 'TABLE TR TD', 'DIV SECTION ARTICLE MAIN', LANDMARK_STR]
+	.forEach((grp, idx) => grp.split(' ').forEach(t => { TAG_BUCKET_MAP[t] = idx; }));
 
 const TOKEN_GROUPS: readonly string[] = [
 	// 0: tok_ad
@@ -104,16 +102,9 @@ for (let g = 0; g < TOKEN_GROUPS.length; g++) {
 }
 
 const ASCII_PUNCT = new Uint8Array(128);
-for (const c of [33, 34, 35, 37, 38, 39, 40, 41, 42, 44, 45, 46, 47, 58, 59, 63, 64, 91, 92, 93, 95, 123, 125]) {
-	ASCII_PUNCT[c] = 1;
-}
+for (const ch of '!"#%&\'()*,-./:;?@[\\]_{}') ASCII_PUNCT[ch.charCodeAt(0)] = 1;
 
-function decodeBase64(b64: string): Uint8Array {
-	const bin = atob(b64);
-	const out = new Uint8Array(bin.length);
-	for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-	return out;
-}
+const decodeBase64 = (b64: string): Uint8Array => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 
 function f16ToF32(h: number): number {
 	const sign = h & 0x8000 ? -1 : 1;
@@ -125,17 +116,9 @@ function f16ToF32(h: number): number {
 }
 
 export function decodeBoilerplateModel(bytes: Uint8Array): CompiledBoilerplateModel {
-	if (bytes.byteLength < 28) {
-		throw new Error('Boilerplate model binary too short');
-	}
+	if (bytes.byteLength < 28) throw new Error('Invalid DFMB');
 	const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-	if (dv.getUint32(0, true) !== MAGIC) {
-		throw new Error('Invalid boilerplate model magic');
-	}
-	const version = dv.getUint8(4);
-	if (version !== MODEL_VERSION) {
-		throw new Error(`Unsupported boilerplate model version: ${version}`);
-	}
+	if (dv.getUint32(0, true) !== MAGIC || dv.getUint8(4) !== MODEL_VERSION) throw new Error('Invalid DFMB');
 	const numTrees = dv.getUint16(6, true);
 	const numFeatures = dv.getUint16(8, true);
 	const threshold = dv.getFloat32(12, true);
@@ -298,21 +281,18 @@ function tokenizeAttributeIntoMask(str: string | null, mask: number): number {
 	return mask;
 }
 
+const EXTRA_TOKEN_ATTRS = ['data-component', 'data-testid', 'data-test', 'data-test-id', 'data-block'];
+
 function computeAttrTokenMask(el: Element, isHeading: boolean): number {
 	let mask = 0;
 	const rawClass = getClassName(el);
 	if (rawClass) {
-		const cleanClass = rawClass.indexOf('[') !== -1 ? rawClass.replace(/\[[^\]]*\]/g, ' ') : rawClass;
-		mask = tokenizeAttributeIntoMask(cleanClass, mask);
+		mask = tokenizeAttributeIntoMask(rawClass.includes('[') ? rawClass.replace(/\[[^\]]*\]/g, ' ') : rawClass, mask);
 	}
 	mask = tokenizeAttributeIntoMask(el.getAttribute('role'), mask);
 	if (!isHeading) {
 		mask = tokenizeAttributeIntoMask(el.id || null, mask);
-		mask = tokenizeAttributeIntoMask(el.getAttribute('data-component'), mask);
-		mask = tokenizeAttributeIntoMask(el.getAttribute('data-testid'), mask);
-		mask = tokenizeAttributeIntoMask(el.getAttribute('data-test'), mask);
-		mask = tokenizeAttributeIntoMask(el.getAttribute('data-test-id'), mask);
-		mask = tokenizeAttributeIntoMask(el.getAttribute('data-block'), mask);
+		for (const attr of EXTRA_TOKEN_ATTRS) mask = tokenizeAttributeIntoMask(el.getAttribute(attr), mask);
 	}
 	return mask;
 }
@@ -335,32 +315,24 @@ function isProtectedElementNode(el: Element, tag: string): boolean {
 }
 
 function isDataTableElement(table: Element): boolean {
-	if (table.parentElement?.tagName === 'FIGURE') return true;
-	if (table.querySelector('pre, code')) return true;
-	// Check for caption, thead, th, or multi-column data rows (>=2 rows with >=3 cells)
+	if (table.parentElement?.tagName === 'FIGURE' || table.querySelector('pre, code')) return true;
 	let multiColRows = 0;
 	const checkRow = (row: Element): boolean => {
-		const cells = row.children;
-		let tdCount = 0;
-		for (let j = 0; j < cells.length; j++) {
-			const ct = cells[j].tagName;
-			if (ct === 'TH') return true;
-			if (ct === 'TD') tdCount++;
+		let td = 0;
+		for (const cell of row.children) {
+			if (cell.tagName === 'TH') return true;
+			if (cell.tagName === 'TD') td++;
 		}
-		if (tdCount >= 3) multiColRows++;
+		if (td >= 3) multiColRows++;
 		return false;
 	};
-	const children = table.children;
-	for (let i = 0; i < children.length; i++) {
-		const child = children[i];
+	for (const child of table.children) {
 		const tag = child.tagName;
 		if (tag === 'CAPTION' || tag === 'THEAD') return true;
-		if (tag === 'TR') {
-			if (checkRow(child)) return true;
-		} else if (tag === 'TBODY') {
-			const rows = child.children;
-			for (let r = 0; r < rows.length && r < 4; r++) {
-				if (rows[r].tagName === 'TR' && checkRow(rows[r])) return true;
+		if (tag === 'TR') { if (checkRow(child)) return true; }
+		else if (tag === 'TBODY') {
+			for (let r = 0; r < child.children.length && r < 4; r++) {
+				if (child.children[r].tagName === 'TR' && checkRow(child.children[r])) return true;
 			}
 		}
 	}
@@ -396,87 +368,57 @@ function textMatchesTitle(normText: string, titleVariants: string[]): boolean {
 function collectOutsideTextKeys(mainContent: Element, textCounts: Map<string, number>): void {
 	const body = mainContent.ownerDocument?.body;
 	if (!body || body === mainContent) return;
-
 	let visited = 0;
-	const MAX_VISITED = 2500;
-	const stack: Element[] = [];
-	for (let i = body.children.length - 1; i >= 0; i--) {
-		stack.push(body.children[i]);
-	}
-	while (stack.length > 0 && visited < MAX_VISITED) {
+	const stack = Array.from(body.children).reverse();
+	while (stack.length > 0 && visited < 2500) {
 		const el = stack.pop()!;
-		if (el === mainContent) continue;
-		const tag = el.tagName;
-		if (SKIP_TAGS.has(tag) || tag === 'SVG') continue;
+		if (el === mainContent || SKIP_TAGS.has(el.tagName) || el.tagName === 'SVG') continue;
 		visited++;
-
-		const children = el.children;
-		if (children.length === 0) {
+		if (el.children.length === 0) {
 			const raw = el.textContent;
-			if (raw && raw.length > 0 && raw.length <= 160) {
+			if (raw && raw.length <= 160) {
 				const key = normalizeText(raw);
-				if (key.length > 0 && key.length <= 120) {
-					textCounts.set(key, (textCounts.get(key) || 0) + 1);
-				}
+				if (key && key.length <= 120) textCounts.set(key, (textCounts.get(key) || 0) + 1);
 			}
 		} else {
-			for (let i = children.length - 1; i >= 0; i--) {
-				stack.push(children[i]);
-			}
+			for (let i = el.children.length - 1; i >= 0; i--) stack.push(el.children[i]);
 		}
 	}
 }
 
+// Compact subtree counters: [0:words, 1:chars, 2:linkChars, 3:linkCount, 4:hashLinkCount,
+// 5:sameHostLinkCount, 6:punctCount, 7:commaCount, 8:sentenceEndCount, 9:digitChars,
+// 10:pCount, 11:imgCount, 12:hCount, 13:liCount, 14:formCount, 15:buttonCount, 16:inputCount]
+// Flags (fl): 1=parentPathLink, 2=time, 4=code, 8=protected, 16=candDesc, 32=formArtDesc, 64=reviewText, 128=upsellText
 interface SubtreeStats {
-	words: number;
-	chars: number;
-	linkChars: number;
-	linkCount: number;
-	hashLinkCount: number;
-	sameHostLinkCount: number;
-	hasParentPathLink: boolean;
-	punctCount: number;
-	commaCount: number;
-	sentenceEndCount: number;
-	digitChars: number;
-	pCount: number;
-	imgCount: number;
-	hCount: number;
-	liCount: number;
-	formCount: number;
-	buttonCount: number;
-	inputCount: number;
-	hasTime: boolean;
-	hasCode: boolean;
-	hasProtected: boolean;
-	hasCandidateDescendant: boolean;
-	hasFormArticleDescendant: boolean;
-	firstHeadingText: string | null;
-	lastCode: number;
-	prevLastCode: number;
-	snippet: string | null; // short raw text up to 200 chars for text_repeat / title match
+	c: Int32Array;
+	fl: number;
+	h: string | null;
+	lc: number;
+	plc: number;
+	sn: string | null;
 }
 
 interface RawBlockRecord {
 	el: Element;
-	index: number;
-	parentIndex: number;
-	depth: number;
-	startChar: number;
-	endChar: number;
-	tagBucket: number;
-	isHeading: boolean;
-	inLandmark: boolean;
-	selfMask: number;
-	ancMask: number;
-	sameSigSiblings: number;
-	sameSigGroupWords: number;
-	prevSiblingWords: number;
-	nextSiblingWords: number;
-	prevIsHeadingOrColon: boolean;
-	parentElStats: SubtreeStats | null;
-	stats: SubtreeStats;
-	textKey: string;
+	idx: number;
+	pIdx: number;
+	d: number;
+	sc: number;
+	ec: number;
+	tb: number;
+	isH: boolean;
+	inL: boolean;
+	sm: number;
+	am: number;
+	ss: number;
+	sgw: number;
+	psw: number;
+	nsw: number;
+	phc: boolean;
+	ps: SubtreeStats | null;
+	st: SubtreeStats;
+	tk: string;
 }
 
 export function extractBoilerplateBlocks(
@@ -507,30 +449,24 @@ export function extractBoilerplateBlocks(
 	let lastProseEnd = -1;
 	let mainProseWords = 0;
 
-	function classifyLinkHref(href: string): { isHash: boolean; isSameHost: boolean; isParentPath: boolean } {
+	// Bitmask: 1=hash, 2=sameHost, 4=parentPath
+	function classifyLinkHref(href: string): number {
 		const trimmed = href.trim();
-		if (!trimmed) return { isHash: false, isSameHost: false, isParentPath: false };
-		if (trimmed.startsWith('#')) {
-			return { isHash: true, isSameHost: true, isParentPath: false };
-		}
-		if (!parsedUrl || !pageHost) {
-			return { isHash: false, isSameHost: false, isParentPath: false };
-		}
+		if (!trimmed) return 0;
+		if (trimmed.startsWith('#')) return 3;
+		if (!parsedUrl || !pageHost) return 0;
 		try {
 			const resolved = new URL(trimmed, parsedUrl);
-			const host = resolved.hostname.toLowerCase().replace(/^www\./, '');
-			if (host !== pageHost) {
-				return { isHash: false, isSameHost: false, isParentPath: false };
-			}
-			const isHash = Boolean(resolved.hash) && resolved.pathname === pagePath;
+			if (resolved.hostname.toLowerCase().replace(/^www\./, '') !== pageHost) return 0;
 			const linkPath = resolved.pathname;
+			const isHash = Boolean(resolved.hash) && linkPath === pagePath;
 			const linkDir = linkPath.replace(/\/[^/]*$/, '/');
 			const isParentIndex = /^index\.(html?|php)$/i.test(linkPath.split('/').pop() || '') && pagePath.startsWith(linkDir);
 			const parentPrefix = linkPath.endsWith('/') ? linkPath : `${linkPath}/`;
 			const isParentPath = linkPath !== '/' && linkPath !== pagePath && (pagePath.startsWith(parentPrefix) || isParentIndex);
-			return { isHash, isSameHost: true, isParentPath };
+			return 2 | (isHash ? 1 : 0) | (isParentPath ? 4 : 0);
 		} catch {
-			return { isHash: false, isSameHost: false, isParentPath: false };
+			return 0;
 		}
 	}
 
@@ -550,34 +486,22 @@ export function extractBoilerplateBlocks(
 		parentStats: SubtreeStats | null
 	): SubtreeStats {
 		const tag = el.tagName;
+		const sc = new Int32Array(17);
+		if (tag === 'P') sc[10] = 1;
+		else if (MEDIA_TAGS.has(tag)) sc[11] = 1;
+		else if (HEADING_TAGS.has(tag)) sc[12] = 1;
+		else if (tag === 'LI' || tag === 'DD') sc[13] = 1;
+		else if (tag === 'FORM') sc[14] = 1;
+		else if (tag === 'BUTTON') sc[15] = 1;
+		else if (INPUT_TAGS.has(tag)) sc[16] = 1;
 		const stats: SubtreeStats = {
-			words: 0,
-			chars: 0,
-			linkChars: 0,
-			linkCount: 0,
-			hashLinkCount: 0,
-			sameHostLinkCount: 0,
-			hasParentPathLink: false,
-			punctCount: 0,
-			commaCount: 0,
-			sentenceEndCount: 0,
-			digitChars: 0,
-			pCount: tag === 'P' ? 1 : 0,
-			imgCount: MEDIA_TAGS.has(tag) ? 1 : 0,
-			hCount: HEADING_TAGS.has(tag) ? 1 : 0,
-			liCount: (tag === 'LI' || tag === 'DD') ? 1 : 0,
-			formCount: tag === 'FORM' ? 1 : 0,
-			buttonCount: tag === 'BUTTON' ? 1 : 0,
-			inputCount: INPUT_TAGS.has(tag) ? 1 : 0,
-			hasTime: tag === 'TIME',
-			hasCode: tag === 'CODE',
-			hasProtected: false,
-			hasCandidateDescendant: false,
-			hasFormArticleDescendant: tag === 'H1' || tag === 'MAIN' || tag === 'ARTICLE' || el.getAttribute('role') === 'main',
-			firstHeadingText: null,
-			lastCode: 0,
-			prevLastCode: 0,
-			snippet: '',
+			c: sc,
+			fl: (tag === 'TIME' ? 2 : 0) | (tag === 'CODE' ? 4 : 0) |
+				(tag === 'H1' || tag === 'MAIN' || tag === 'ARTICLE' || el.getAttribute('role') === 'main' ? 32 : 0),
+			h: null,
+			lc: 0,
+			plc: 0,
+			sn: '',
 		};
 
 		if (SKIP_TAGS.has(tag)) {
@@ -587,7 +511,7 @@ export function extractBoilerplateBlocks(
 		const isDataTable = tag === 'TABLE' && isDataTableElement(el);
 		const selfProtected = depth > 0 && (isProtectedElementNode(el, tag) || tag === 'CODE' || isDataTable);
 		if (selfProtected && tag !== 'CODE') {
-			stats.hasProtected = true;
+			stats.fl |= 8;
 		}
 		const childInProtected = inProtected || selfProtected;
 
@@ -599,13 +523,13 @@ export function extractBoilerplateBlocks(
 		let nextInLink = inLink;
 		if (tag === 'A') {
 			nextInLink = true;
-			stats.linkCount = 1;
+			sc[3] = 1;
 			const href = el.getAttribute('href');
 			if (href) {
 				const info = classifyLinkHref(href);
-				if (info.isHash) stats.hashLinkCount = 1;
-				if (info.isSameHost) stats.sameHostLinkCount = 1;
-				if (info.isParentPath) stats.hasParentPathLink = true;
+				if (info & 1) sc[4] = 1;
+				if (info & 2) sc[5] = 1;
+				if (info & 4) stats.fl |= 1;
 			}
 		}
 
@@ -633,24 +557,24 @@ export function extractBoilerplateBlocks(
 			myBlockIdx = rawBlocks.length;
 			myRecord = {
 				el,
-				index: myBlockIdx,
-				parentIndex: parentBlockIdx,
-				depth,
-				startChar,
-				endChar: startChar,
-				tagBucket: TAG_BUCKET_MAP[tag] ?? 9,
-				isHeading,
-				inLandmark: nextInLandmark,
-				selfMask,
-				ancMask,
-				sameSigSiblings,
-				sameSigGroupWords: 0,
-				prevSiblingWords: 0,
-				nextSiblingWords: 0,
-				prevIsHeadingOrColon: false,
-				parentElStats: parentStats,
-				stats,
-				textKey: '',
+				idx: myBlockIdx,
+				pIdx: parentBlockIdx,
+				d: depth,
+				sc: startChar,
+				ec: startChar,
+				tb: TAG_BUCKET_MAP[tag] ?? 9,
+				isH: isHeading,
+				inL: nextInLandmark,
+				sm: selfMask,
+				am: ancMask,
+				ss: sameSigSiblings,
+				sgw: 0,
+				psw: 0,
+				nsw: 0,
+				phc: false,
+				ps: parentStats,
+				st: stats,
+				tk: '',
 			};
 			rawBlocks.push(myRecord);
 		}
@@ -673,7 +597,7 @@ export function extractBoilerplateBlocks(
 		const childAnc1 = depth > 0 ? selfMask : 0;
 		const childAnc2 = depth > 0 ? ancMask1 : 0;
 
-		const childRecords: Array<{ stats: SubtreeStats; blockRecord: RawBlockRecord | null; isHeadingOrHasHeading: boolean }> = [];
+		const childRecords: Array<{ st: SubtreeStats; br: RawBlockRecord | null; hh: boolean }> = [];
 		let elChildIdx = 0;
 
 		// Single pass over childNodes (text + element children in document order)
@@ -684,7 +608,7 @@ export function extractBoilerplateBlocks(
 				const val = child.nodeValue || '';
 				if (!val) continue;
 				let inWord = false;
-				let prevSpace = stats.chars === 0;
+				let prevSpace = sc[1] === 0;
 				let localChars = 0;
 				for (let j = 0; j < val.length; j++) {
 					const code = val.charCodeAt(j);
@@ -698,32 +622,36 @@ export function extractBoilerplateBlocks(
 						prevSpace = false;
 						localChars++;
 						if (isCJK(code)) {
-							stats.words++;
+							sc[0]++;
 							inWord = false;
 						} else if (!inWord) {
-							stats.words++;
+							sc[0]++;
 							inWord = true;
 						}
 						if (code >= 48 && code <= 57) {
-							stats.digitChars++;
+							sc[9]++;
 						} else if (code < 128 ? ASCII_PUNCT[code] === 1 : (code === 0x3002 || code === 0xff0c || code === 0xff01 || code === 0xff1f || code === 0x2026 || code === 0x2014 || code === 0x2013)) {
-							stats.punctCount++;
-							if (code === 44 || code === 0xff0c) stats.commaCount++;
-							if (isSentenceEndChar(code)) stats.sentenceEndCount++;
+							sc[6]++;
+							if (code === 44 || code === 0xff0c) sc[7]++;
+							if (isSentenceEndChar(code)) sc[8]++;
 						}
-						stats.prevLastCode = stats.lastCode;
-						stats.lastCode = code;
+						stats.plc = stats.lc;
+						stats.lc = code;
 					}
 				}
 				if (localChars > 0) {
-					stats.chars += localChars;
+					sc[1] += localChars;
 					runningChars += localChars;
-					if (nextInLink) stats.linkChars += localChars;
-					if (stats.snippet !== null) {
-						if (stats.snippet.length + val.length <= 220) {
-							stats.snippet += val;
+					if (nextInLink) sc[2] += localChars;
+					if (localChars >= 8) {
+						if (!(stats.fl & 64) && REVIEW_TEXT_RE.test(val)) stats.fl |= 64;
+						if (!(stats.fl & 128) && UPSELL_TEXT_RE.test(val)) stats.fl |= 128;
+					}
+					if (stats.sn !== null) {
+						if (stats.sn.length + val.length <= 220) {
+							stats.sn += val;
 						} else {
-							stats.snippet = null;
+							stats.sn = null;
 						}
 					}
 				}
@@ -747,49 +675,30 @@ export function extractBoilerplateBlocks(
 					sibSame,
 					stats
 				);
+				const cc = cStats.c;
 				const childBlockRec = rawBlocks.length > beforeLen && rawBlocks[beforeLen].el === childEl ? rawBlocks[beforeLen] : null;
 				childRecords.push({
-					stats: cStats,
-					blockRecord: childBlockRec,
-					isHeadingOrHasHeading: HEADING_TAGS.has(childEl.tagName) || (cStats.hCount > 0 && cStats.words <= 25),
+					st: cStats,
+					br: childBlockRec,
+					hh: HEADING_TAGS.has(childEl.tagName) || (cc[12] > 0 && cc[0] <= 25),
 				});
 
-				stats.words += cStats.words;
-				stats.chars += cStats.chars;
-				stats.linkChars += nextInLink ? cStats.chars : cStats.linkChars;
-				stats.linkCount += cStats.linkCount;
-				stats.hashLinkCount += cStats.hashLinkCount;
-				stats.sameHostLinkCount += cStats.sameHostLinkCount;
-				if (cStats.hasParentPathLink) stats.hasParentPathLink = true;
-				stats.punctCount += cStats.punctCount;
-				stats.commaCount += cStats.commaCount;
-				stats.sentenceEndCount += cStats.sentenceEndCount;
-				stats.digitChars += cStats.digitChars;
-				stats.pCount += cStats.pCount;
-				stats.imgCount += cStats.imgCount;
-				stats.hCount += cStats.hCount;
-				stats.liCount += cStats.liCount;
-				stats.formCount += cStats.formCount;
-				stats.buttonCount += cStats.buttonCount;
-				stats.inputCount += cStats.inputCount;
-				if (cStats.hasTime) stats.hasTime = true;
-				if (cStats.hasCode) stats.hasCode = true;
-				if (cStats.hasProtected) stats.hasProtected = true;
-				if (cStats.hasCandidateDescendant || childBlockRec !== null) stats.hasCandidateDescendant = true;
-				if (cStats.hasFormArticleDescendant) stats.hasFormArticleDescendant = true;
-				if (stats.firstHeadingText === null && cStats.firstHeadingText !== null) {
-					stats.firstHeadingText = cStats.firstHeadingText;
+				for (let k = 0; k < 17; k++) sc[k] += cc[k];
+				if (nextInLink) sc[2] += cc[1] - cc[2];
+				stats.fl |= cStats.fl | (childBlockRec !== null ? 16 : 0);
+				if (stats.h === null && cStats.h !== null) {
+					stats.h = cStats.h;
 				}
-				if (cStats.lastCode !== 0) {
-					stats.prevLastCode = cStats.prevLastCode || stats.lastCode;
-					stats.lastCode = cStats.lastCode;
+				if (cStats.lc !== 0) {
+					stats.plc = cStats.plc || stats.lc;
+					stats.lc = cStats.lc;
 				}
-				if (stats.snippet !== null) {
-					if (cStats.snippet !== null && stats.snippet.length + cStats.snippet.length + 1 <= 220) {
-						if (stats.snippet.length > 0 && cStats.snippet.length > 0) stats.snippet += ' ';
-						stats.snippet += cStats.snippet;
+				if (stats.sn !== null) {
+					if (cStats.sn !== null && stats.sn.length + cStats.sn.length + 1 <= 220) {
+						if (stats.sn.length > 0 && cStats.sn.length > 0) stats.sn += ' ';
+						stats.sn += cStats.sn;
 					} else {
-						stats.snippet = null;
+						stats.sn = null;
 					}
 				}
 			}
@@ -801,52 +710,51 @@ export function extractBoilerplateBlocks(
 			for (let i = 0; i < childRecords.length; i++) {
 				const sig = childSigs[i];
 				if ((sigCounts!.get(sig) || 0) >= 3) {
-					sigGroupWords.set(sig, (sigGroupWords.get(sig) || 0) + childRecords[i].stats.words);
+					sigGroupWords.set(sig, (sigGroupWords.get(sig) || 0) + childRecords[i].st.c[0]);
 				}
 			}
 		}
 		for (let i = 0; i < childRecords.length; i++) {
-			const rec = childRecords[i].blockRecord;
+			const rec = childRecords[i].br;
 			if (!rec) continue;
 			if (sigGroupWords) {
-				rec.sameSigGroupWords = sigGroupWords.get(childSigs[i]) || 0;
+				rec.sgw = sigGroupWords.get(childSigs[i]) || 0;
 			}
 			if (i > 0) {
 				const prev = childRecords[i - 1];
-				rec.prevSiblingWords = prev.stats.words;
-				rec.prevIsHeadingOrColon = prev.isHeadingOrHasHeading || prev.stats.lastCode === 58; // ':'
+				rec.psw = prev.st.c[0];
+				rec.phc = prev.hh || prev.st.lc === 58; // ':'
 			}
 			if (i + 1 < childRecords.length) {
-				rec.nextSiblingWords = childRecords[i + 1].stats.words;
+				rec.nsw = childRecords[i + 1].st.c[0];
 			}
 		}
 
-		if (isHeading && stats.firstHeadingText === null && stats.words >= 1 && stats.words <= 15 && stats.snippet) {
-			stats.firstHeadingText = normalizeText(stats.snippet);
+		if (isHeading && stats.h === null && sc[0] >= 1 && sc[0] <= 15 && stats.sn) {
+			stats.h = normalizeText(stats.sn);
 		}
 
 		if (myRecord) {
-			myRecord.endChar = runningChars;
+			myRecord.ec = runningChars;
 			// Track text repetition for short blocks (1..20 words)
-			if (stats.words >= 1 && stats.words <= 20 && stats.snippet) {
-				const key = normalizeText(stats.snippet);
+			if (sc[0] >= 1 && sc[0] <= 20 && stats.sn) {
+				const key = normalizeText(stats.sn);
 				if (key.length > 0 && key.length <= 120) {
-					myRecord.textKey = key;
-					// Only leaf blocks increment textCounts so parent wrappers don't double-count their single child
-					if (!stats.hasCandidateDescendant) {
+					myRecord.tk = key;
+					if (!(stats.fl & 16)) {
 						textCounts.set(key, (textCounts.get(key) || 0) + 1);
 					}
 				}
 			}
 			// Detect substantial prose leaf blocks for before_first_prose / after_last_prose / main_prose_ratio
-			if (!stats.hasCandidateDescendant && !nextInLandmark) {
-				const linkRatio = stats.linkChars / Math.max(1, stats.chars);
+			if (!(stats.fl & 16) && !nextInLandmark) {
+				const linkRatio = sc[2] / Math.max(1, sc[1]);
 				const isProse =
-					(tag === 'P' && stats.words >= 10 && stats.sentenceEndCount >= 1 && linkRatio < 0.5) ||
-					(tag === 'P' && stats.words >= 15 && linkRatio < 0.5) ||
-					(stats.words >= 20 && stats.sentenceEndCount >= 1 && linkRatio < 0.4);
+					(tag === 'P' && sc[0] >= 10 && sc[8] >= 1 && linkRatio < 0.5) ||
+					(tag === 'P' && sc[0] >= 15 && linkRatio < 0.5) ||
+					(sc[0] >= 20 && sc[8] >= 1 && linkRatio < 0.4);
 				if (isProse) {
-					mainProseWords += stats.words;
+					mainProseWords += sc[0];
 					if (firstProseStart === -1) firstProseStart = startChar;
 					if (runningChars > lastProseEnd) lastProseEnd = runningChars;
 				}
@@ -857,13 +765,13 @@ export function extractBoilerplateBlocks(
 	}
 
 	const rootStats = walk(mainContent, 0, -1, '', false, false, false, false, false, 0, 0, 0, null);
-	const mainWords = rootStats.words;
+	const mainWords = rootStats.c[0];
 	const mainChars = Math.max(1, runningChars);
 	const totalBlocks = Math.max(1, rawBlocks.length);
 	const mainProseRatio = Math.min(1, mainProseWords / Math.max(1, mainWords));
 
 	const isListingPage = rawBlocks.filter(
-		rb => rb.el.tagName === 'ARTICLE' && !rb.inLandmark && ((rb.selfMask | rb.ancMask) & CLUTTER_TOKEN_MASK) === 0
+		rb => rb.el.tagName === 'ARTICLE' && !rb.inL && ((rb.sm | rb.am) & CLUTTER_TOKEN_MASK) === 0
 	).length >= 3;
 
 	// Build final feature vectors in one linear pass over rawBlocks
@@ -872,62 +780,71 @@ export function extractBoilerplateBlocks(
 
 	for (let i = 0; i < rawBlocks.length; i++) {
 		const r = rawBlocks[i];
-		const s = r.stats;
+		const st = r.st;
+		const c = st.c;
 		// Skip completely empty elements (no words, images, forms, buttons, or inputs)
-		if (s.words === 0 && s.imgCount === 0 && s.formCount === 0 && s.buttonCount === 0 && s.inputCount === 0) {
+		if (c[0] === 0 && c[11] === 0 && c[14] === 0 && c[15] === 0 && c[16] === 0) {
 			continue;
 		}
 
 		const newIdx = blocks.length;
 		idxRemap[i] = newIdx;
-		const mappedParent = r.parentIndex >= 0 ? idxRemap[r.parentIndex] : -1;
+		const mappedParent = r.pIdx >= 0 ? idxRemap[r.pIdx] : -1;
 
-		const charsDenom = Math.max(1, s.chars);
-		const wordsDenom = Math.max(1, s.words);
-		const linkDenom = Math.max(1, s.linkCount);
-		const subBlockDenom = Math.max(1, s.pCount + s.liCount + s.hCount);
-		const endsSentence = isSentenceEndChar(s.lastCode) || (isClosingQuoteOrParen(s.lastCode) && isSentenceEndChar(s.prevLastCode)) ? 1 : 0;
-		const matchesTitle = r.textKey ? (textMatchesTitle(r.textKey, titleVariants) ? 1 : 0) : 0;
-		const repeatCount = r.textKey ? Math.max(0, (textCounts.get(r.textKey) || 0) - 1) : 0;
-		const parentLinkRatio = r.parentElStats ? r.parentElStats.linkChars / Math.max(1, r.parentElStats.chars) : 0;
-		const beforeProse = firstProseStart !== -1 && r.endChar <= firstProseStart;
-		const afterProse = lastProseEnd !== -1 && r.startChar >= lastProseEnd;
+		const charsDenom = Math.max(1, c[1]);
+		const wordsDenom = Math.max(1, c[0]);
+		const linkDenom = Math.max(1, c[3]);
+		const subBlockDenom = Math.max(1, c[10] + c[13] + c[12]);
+		const endsSentence = isSentenceEndChar(st.lc) || (isClosingQuoteOrParen(st.lc) && isSentenceEndChar(st.plc)) ? 1 : 0;
+		const matchesTitle = r.tk ? (textMatchesTitle(r.tk, titleVariants) ? 1 : 0) : 0;
+		const repeatCount = r.tk ? Math.max(0, (textCounts.get(r.tk) || 0) - 1) : 0;
+		const parentLinkRatio = r.ps ? r.ps.c[2] / Math.max(1, r.ps.c[1]) : 0;
+		const beforeProse = firstProseStart !== -1 && r.ec <= firstProseStart;
+		const afterProse = lastProseEnd !== -1 && r.sc >= lastProseEnd;
 		const tag = r.el.tagName;
-		const noClutter = !r.inLandmark && ((r.selfMask | r.ancMask) & CLUTTER_TOKEN_MASK) === 0;
+		const noClutter = !r.inL && ((r.sm | r.am) & CLUTTER_TOKEN_MASK) === 0;
 		const isHeadingAnchorWrapper =
-			!r.isHeading && s.hCount === 1 && s.pCount === 0 && s.liCount === 0 && s.words <= 15 &&
+			!r.isH && c[12] === 1 && c[10] === 0 && c[13] === 0 && c[0] <= 15 &&
 			(tag === 'A' ? (r.el.getAttribute('href') || '').startsWith('#') : Boolean(r.el.closest('a[href^="#"]')));
-		const isPureHeading = r.isHeading || isHeadingAnchorWrapper;
+		const isPureHeading = r.isH || isHeadingAnchorWrapper;
 		const isProtectedMedia =
-			s.imgCount > 0 && noClutter && s.hCount === 0 && s.formCount === 0 && s.inputCount === 0 &&
-			(tag === 'FIGURE' || (!afterProse && (!beforeProse || (s.linkCount === 0 && s.words === 0)) && s.pCount === 0 && s.words <= 25 && s.linkCount <= s.imgCount * 2));
+			c[11] > 0 && noClutter && c[12] === 0 && c[14] === 0 && c[16] === 0 &&
+			(tag === 'FIGURE' || (!afterProse && (!beforeProse || (c[3] === 0 && c[0] === 0)) && c[10] === 0 && c[0] <= 25 && c[3] <= c[11] * 2));
 		const isProtectedHeading =
-			isPureHeading && !r.inLandmark &&
-			((r.selfMask & (CLUTTER_TOKEN_MASK & ~(1 << 1))) === 0) &&
-			r.nextSiblingWords >= 8 &&
-			!(r.textKey && BOILERPLATE_HEADING_RE.test(r.textKey));
+			isPureHeading && !r.inL &&
+			((r.sm & (CLUTTER_TOKEN_MASK & ~(1 << 1))) === 0) &&
+			r.nsw >= 8 &&
+			!(r.tk && BOILERPLATE_HEADING_RE.test(r.tk));
 		const isProtectedListItem =
-			tag === 'LI' && !r.inLandmark && (r.selfMask & CLUTTER_TOKEN_MASK) === 0 &&
+			tag === 'LI' && !r.inL && (r.sm & CLUTTER_TOKEN_MASK) === 0 &&
 			(r.el.parentElement?.tagName === 'UL' || r.el.parentElement?.tagName === 'OL');
 		const isProtectedNestedList =
 			(tag === 'UL' || tag === 'OL') && !beforeProse && !afterProse && noClutter &&
 			r.el.parentElement?.tagName === 'LI';
 		const isProtectedBibList =
-			tag === 'OL' && noClutter && s.liCount >= 2 && s.linkChars / charsDenom < 0.5 && s.sentenceEndCount >= s.liCount;
+			tag === 'OL' && noClutter && c[13] >= 2 && c[2] / charsDenom < 0.5 && c[8] >= c[13];
 		const isProtectedMidInline =
 			(tag === 'A' || tag === 'SPAN') && !beforeProse && !afterProse && noClutter;
 		const isProtectedQuote =
-			tag === 'BLOCKQUOTE' && !beforeProse && !afterProse && !r.inLandmark &&
-			((r.selfMask | r.ancMask) & (CLUTTER_TOKEN_MASK & ~(1 << 3))) === 0;
+			tag === 'BLOCKQUOTE' && !beforeProse && !afterProse && !r.inL &&
+			((r.sm | r.am) & (CLUTTER_TOKEN_MASK & ~(1 << 3))) === 0;
+		const closestArticle = tag === 'ARTICLE' ? r.el : r.el.closest('article');
 		const isProtectedCard =
-			isListingPage && noClutter && (tag === 'ARTICLE' || Boolean(r.el.closest('article')));
+			isListingPage && noClutter && Boolean(closestArticle && closestArticle !== mainContent && mainContent.contains(closestArticle));
+		const hasBpHeading = Boolean(st.h && (BOILERPLATE_HEADING_RE.test(st.h) || UPSELL_TEXT_RE.test(st.h) || REVIEW_TEXT_RE.test(st.h)));
+		const isReviewContainer = REVIEW_CONTAINER_RE.test(`${r.el.id || ''} ${getClassName(r.el)}`);
+		const isDominantWrapper =
+			mainWords >= 40 && c[0] >= mainWords / 2 && !r.inL &&
+			(r.sm & ((1 << 0) | (1 << 1) | (1 << 5))) === 0 &&
+			!isReviewContainer &&
+			!(hasBpHeading && c[0] < mainWords * 0.85);
 
 		const isProtected =
-			s.hasProtected ||
-			(mainWords >= 40 && s.words >= mainWords / 2) ||
-			(tag === 'FORM' && s.hasFormArticleDescendant) ||
-			(r.isHeading && matchesTitle === 1 && !r.inLandmark) ||
-			(s.hasCode && noClutter && s.formCount === 0) ||
+			Boolean(st.fl & 8) ||
+			isDominantWrapper ||
+			(tag === 'FORM' && Boolean(st.fl & 32)) ||
+			(r.isH && matchesTitle === 1 && !r.inL) ||
+			(Boolean(st.fl & 4) && noClutter && c[14] === 0) ||
 			isProtectedMedia ||
 			isProtectedHeading ||
 			isProtectedListItem ||
@@ -937,73 +854,62 @@ export function extractBoilerplateBlocks(
 			isProtectedQuote ||
 			isProtectedCard;
 
+		const mainWordsDenom = Math.max(1, mainWords);
+		const selfSigShare = r.sgw / mainWordsDenom;
+		const ancReview = mappedParent >= 0 && blocks[mappedParent].features[54] > 0;
+		const parentAncSig = mappedParent >= 0 && blocks[mappedParent].words <= 120 && blocks[mappedParent].features[39] === 0
+			? blocks[mappedParent].features[57]
+			: 0;
 		const f = new Float32Array(NUM_BOILERPLATE_FEATURES);
-		f[0] = s.words;
-		f[1] = s.chars;
-		f[2] = s.linkChars / charsDenom;
-		f[3] = s.linkCount / wordsDenom;
-		f[4] = s.linkCount;
-		f[5] = s.punctCount / wordsDenom;
-		f[6] = s.commaCount / wordsDenom;
-		f[7] = s.sentenceEndCount / wordsDenom;
-		f[8] = endsSentence;
-		f[9] = s.digitChars / charsDenom;
-
-		f[10] = s.hashLinkCount / linkDenom;
-		f[11] = s.sameHostLinkCount / linkDenom;
-		f[12] = s.words <= 10 && s.hasParentPathLink ? 1 : 0;
-
-		f[13] = s.pCount;
-		f[14] = s.imgCount;
-		f[15] = s.hCount;
-		f[16] = s.liCount;
-		f[17] = s.formCount;
-		f[18] = s.buttonCount;
-		f[19] = s.inputCount;
-		f[20] = s.words / subBlockDenom;
-		f[21] = s.hasCandidateDescendant ? 0 : 1;
-
-		f[22] = r.depth;
-		f[23] = r.startChar / mainChars;
-		f[24] = r.endChar / mainChars;
-		f[25] = i / totalBlocks;
-		f[26] = s.words / Math.max(1, mainWords);
-		f[27] = mainWords;
-		f[28] = firstProseStart !== -1 && r.endChar <= firstProseStart ? 1 : 0;
-		f[29] = lastProseEnd !== -1 && r.startChar >= lastProseEnd ? 1 : 0;
-
-		f[30] = r.sameSigSiblings;
-		f[31] = repeatCount;
-		f[32] = matchesTitle;
-		f[33] = s.hasTime && s.words <= 15 ? 1 : 0;
-		f[34] = r.prevSiblingWords;
-		f[35] = r.nextSiblingWords;
-		f[36] = r.prevIsHeadingOrColon ? 1 : 0;
-		f[37] = parentLinkRatio;
-
-		f[38] = r.tagBucket;
-		f[39] = r.inLandmark ? 1 : 0;
-
+		f.set([
+			c[0], c[1], c[2] / charsDenom, c[3] / wordsDenom, c[3],
+			c[6] / wordsDenom, c[7] / wordsDenom, c[8] / wordsDenom, endsSentence, c[9] / charsDenom,
+			c[4] / linkDenom, c[5] / linkDenom, c[0] <= 10 && (st.fl & 1) ? 1 : 0,
+			c[10], c[11], c[12], c[13], c[14], c[15], c[16], c[0] / subBlockDenom, (st.fl & 16) ? 0 : 1,
+			r.d, r.sc / mainChars, r.ec / mainChars, i / totalBlocks, c[0] / mainWordsDenom,
+			mainWords, beforeProse ? 1 : 0, afterProse ? 1 : 0,
+			r.ss, repeatCount, matchesTitle, (st.fl & 2) && c[0] <= 15 ? 1 : 0,
+			r.psw, r.nsw, r.phc ? 1 : 0, parentLinkRatio, r.tb, r.inL ? 1 : 0,
+		]);
 		for (let g = 0; g < 10; g++) {
 			const bit = 1 << g;
-			f[40 + g] = (r.selfMask & bit) ? 2 : (r.ancMask & bit) ? 1 : 0;
+			f[40 + g] = (r.sm & bit) ? 2 : (r.am & bit) ? 1 : 0;
 		}
-		f[50] = r.sameSigGroupWords / Math.max(1, mainWords);
-		f[51] = mainProseRatio;
-		f[52] = (r.selfMask & (1 << 10)) ? 2 : (r.ancMask & (1 << 10)) ? 1 : 0;
-		f[53] = s.firstHeadingText && BOILERPLATE_HEADING_RE.test(s.firstHeadingText) ? 1 : 0;
+		f.set([
+			selfSigShare, mainProseRatio,
+			(r.sm & (1 << 10)) ? 2 : (r.am & (1 << 10)) ? 1 : 0,
+			hasBpHeading ? 1 : 0,
+			isReviewContainer ? 2 : ancReview ? 1 : 0,
+			(st.fl & 64) ? 1 : 0,
+			(st.fl & 128) && c[0] < mainWords * 0.85 ? 1 : 0,
+			Math.max(selfSigShare, parentAncSig),
+		], 50);
 
 		blocks.push({
 			el: r.el,
 			index: newIdx,
 			parentIndex: mappedParent,
-			isLeaf: !s.hasCandidateDescendant,
+			isLeaf: !(st.fl & 16),
 			protected: isProtected,
 			protectDescendants: isProtectedMedia || isProtectedHeading,
-			words: s.words,
-			imgCount: s.imgCount,
+			words: c[0],
+			imgCount: c[11],
 			features: f,
 		});
+	}
+
+	// Ensure clean wrapper containers of large listing-card grids (>= 5 sibling <article>s) aren't dropped above them
+	if (isListingPage) {
+		for (let i = blocks.length - 1; i >= 0; i--) {
+			const b = blocks[i];
+			if (b.protected && b.el.tagName === 'ARTICLE' && b.features[30] >= 4) {
+				let p = b.parentIndex;
+				while (p >= 0 && !blocks[p].protected && blocks[p].features[53] === 0 && blocks[p].features[39] === 0) {
+					blocks[p].protected = true;
+					p = blocks[p].parentIndex;
+				}
+			}
+		}
 	}
 
 	return { blocks, mainWords, mainChars };
@@ -1024,8 +930,17 @@ export function removeBoilerplate(mainContent: Element, options: BoilerplateOpti
 
 	const dropped = new Uint8Array(blocks.length);
 	const keptSubtree = new Uint8Array(blocks.length);
-	const toRemove: Array<{ el: Element; score: number }> = [];
+	const scores = new Float32Array(blocks.length);
 	const threshold = model.threshold;
+
+	const isKeptAtomicBlock = (block: BoilerplateBlock): boolean => {
+		if (block.el.tagName === 'BLOCKQUOTE') return true;
+		const f = block.features;
+		return (
+			f[30] >= 3 && f[50] >= 0.3 && f[51] < 0.35 && block.words <= 80 &&
+			f[39] === 0 && f[40] === 0 && f[41] === 0 && f[43] === 0 && f[44] === 0 && f[45] === 0 && f[53] === 0
+		);
+	};
 
 	for (let i = 0; i < blocks.length; i++) {
 		const block = blocks[i];
@@ -1041,32 +956,67 @@ export function removeBoilerplate(mainContent: Element, options: BoilerplateOpti
 			keptSubtree[i] = 1;
 		}
 		if (block.protected) {
+			if (isKeptAtomicBlock(block)) keptSubtree[i] = 1;
 			continue;
 		}
 		const score = evalBoilerplateForest(model, block.features);
+		scores[i] = score;
 		if (score < threshold) {
 			dropped[i] = 1;
-			toRemove.push({ el: block.el, score });
+		} else if (isKeptAtomicBlock(block)) {
+			keptSubtree[i] = 1;
 		}
 	}
 
-	for (let i = 0; i < toRemove.length; i++) {
-		const { el, score } = toRemove[i];
+	// Rescue unlinked media-only blocks whose nearest kept leaf neighbors on both sides are prose
+	const isKeptProse = (b: BoilerplateBlock): boolean => b.words >= 10 && b.features[2] < 0.5;
+	for (let i = 0; i < blocks.length; i++) {
+		const b = blocks[i];
+		if (!dropped[i] || (b.parentIndex >= 0 && dropped[b.parentIndex])) continue;
+		if (b.imgCount === 0 || b.words > 0 || b.features[4] > 0 || b.features[39] > 0) continue;
+		let prevProse = false;
+		for (let j = i - 1; j >= 0; j--) {
+			if (!dropped[j] && blocks[j].isLeaf && blocks[j].words > 0) {
+				prevProse = isKeptProse(blocks[j]);
+				break;
+			}
+		}
+		if (!prevProse) continue;
+		let nextProse = false;
+		for (let j = i + 1; j < blocks.length; j++) {
+			if (!dropped[j] && blocks[j].isLeaf && blocks[j].words > 0) {
+				nextProse = isKeptProse(blocks[j]);
+				break;
+			}
+		}
+		if (nextProse) {
+			dropped[i] = 0;
+			for (let j = i + 1; j < blocks.length && blocks[j].parentIndex >= i; j++) {
+				dropped[j] = 0;
+			}
+		}
+	}
+
+	let removed = 0;
+	for (let i = 0; i < blocks.length; i++) {
+		const block = blocks[i];
+		if (!dropped[i] || (block.parentIndex >= 0 && dropped[block.parentIndex])) continue;
+		removed++;
 		if (options.debug && options.debugRemovals) {
 			options.debugRemovals.push({
 				step: 'boilerplateModel',
-				reason: `score: ${score.toFixed(3)}`,
-				text: textPreview(el),
+				reason: `score: ${scores[i].toFixed(3)}`,
+				text: textPreview(block.el),
 			});
 		}
-		el.remove();
+		block.el.remove();
 	}
 
 	logDebug(Boolean(options.debug), 'Boilerplate model removals:', {
-		removed: toRemove.length,
+		removed,
 		candidates: blocks.length,
 		processingTime: `${(Date.now() - startTime).toFixed(2)}ms`,
 	});
 
-	return toRemove.length;
+	return removed;
 }

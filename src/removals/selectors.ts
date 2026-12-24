@@ -3,6 +3,7 @@ import {
 	HIDDEN_EXACT_SELECTOR,
 	HIDDEN_EXACT_SKIP_SELECTOR,
 	FOOTNOTE_LIST_SELECTORS,
+	COMMENT_CONTAINER_SELECTOR,
 } from '../constants';
 import { DebugRemoval } from '../types';
 import { textPreview, logDebug, countWords } from '../utils';
@@ -41,10 +42,16 @@ function isProtectedContent(
 	const isHidden = !skipHiddenExactSelectors && el.matches(HIDDEN_EXACT_SELECTOR) && !hasResponsiveShowClass(getClassName(el));
 	if (isHidden) return false;
 
-	// 1. Element holding at least half of the main content's words (when main content has 40+ words)
+	// 1. Element holding at least half of the main content's words (when main content has 40+ words).
+	// Never protect footer/nav/aside landmarks, and require comment containers to dominate (>= 2/3)
+	// so blog/product comments are stripped while forum threads stay intact.
 	if (mainContent && mainWords >= 40 && mainContent.contains(el)) {
-		if ((el.textContent || '').length >= mainWords / 2 && countContentWords(el) >= mainWords / 2) {
-			return true;
+		const role = (el.getAttribute('role') || '').toLowerCase();
+		if (!/^(?:FOOTER|NAV|ASIDE)$/.test(tag) && !/^(?:contentinfo|navigation|complementary)$/.test(role)) {
+			const minWords = el.matches(COMMENT_CONTAINER_SELECTOR) ? (mainWords * 2) / 3 : mainWords / 2;
+			if ((el.textContent || '').length >= minWords && countContentWords(el) >= minWords) {
+				return true;
+			}
 		}
 	}
 

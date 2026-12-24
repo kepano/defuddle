@@ -684,7 +684,7 @@ export class Defuddle {
 			body.querySelectorAll(HIDDEN_EXACT_SKIP_SELECTOR)
 		).filter(el => {
 			const className = el.getAttribute('class') || '';
-			return !className.includes('math');
+			return !className.includes('math') && !el.closest('nav, footer, aside, [role="navigation"], [role="contentinfo"]');
 		});
 
 		let best: Element | null = null;
