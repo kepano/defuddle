@@ -885,7 +885,7 @@ function main() {
 
 	const htmlDir = join(wcxbRoot, 'dev/html');
 	const gtDir = join(wcxbRoot, 'dev/ground-truth');
-	const overlapPath = join(repoRoot, 'model-notes/test-overlap.txt');
+	const overlapPath = join(repoRoot, 'bench/boilerplate-model/wcxb-test-overlap.txt');
 	const overlapIds = existsSync(overlapPath)
 		? new Set(readFileSync(overlapPath, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean))
 		: new Set();
