@@ -2,7 +2,7 @@ import { DebugRemoval } from '../types';
 import { textPreview, logDebug } from '../utils';
 import { hasResponsiveShowClass } from '../utils/dom';
 
-export function removeHiddenElements(doc: Document, debug: boolean, debugRemovals?: DebugRemoval[]) {
+export function removeHiddenElements(root: Document | Element, debug: boolean, debugRemovals?: DebugRemoval[]) {
 	let count = 0;
 	const elementsToRemove = new Map<Element, string>();
 
@@ -11,10 +11,10 @@ export function removeHiddenElements(doc: Document, debug: boolean, debugRemoval
 
 	// Only use getComputedStyle in browser environments where it's meaningful.
 	// In JSDOM/linkedom without stylesheets, it's extremely slow and unreliable.
-	const defaultView = doc.defaultView;
+	const defaultView = (root.ownerDocument ?? root as Document).defaultView;
 	const isBrowser = typeof window !== 'undefined' && defaultView === window;
 
-	const allElements = doc.querySelectorAll('*');
+	const allElements = root.querySelectorAll('*');
 	for (const element of allElements) {
 		// Skip elements that contain math — sites like Wikipedia wrap MathML
 		// in display:none spans for accessibility (the visible version is an

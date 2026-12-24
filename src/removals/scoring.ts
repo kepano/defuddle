@@ -243,14 +243,14 @@ export class ContentScorer {
 	 * Scores blocks based on their content and structure
 	 * and removes those that are likely not content.
 	 */
-	public static scoreAndRemove(doc: Document, debug: boolean = false, debugRemovals?: DebugRemoval[], mainContent?: Element | null): void {
+	public static scoreAndRemove(root: Document | Element, debug: boolean = false, debugRemovals?: DebugRemoval[], mainContent?: Element | null): void {
 		const startTime = Date.now();
 
 		// Track all elements to be removed
 		const elementsToRemove = new Map<Element, number>();
 
 		// Get all block elements
-		const blockElements = Array.from(doc.querySelectorAll(BLOCK_ELEMENTS_SELECTOR));
+		const blockElements = Array.from(root.querySelectorAll(BLOCK_ELEMENTS_SELECTOR));
 
 		// Process each block element
 		blockElements.forEach(element => {

@@ -104,43 +104,17 @@ export class Defuddle {
 	private _parseWithRetries(): DefuddleResponse | null {
 		const startTime = Date.now();
 
-		// Try first with default settings
+		// Try first with default settings; retry once if the initial pass threw
 		let result = this.parseInternal();
+		if (!result) {
+			result = this.parseInternal();
+		}
 		// Retry options don't reach site extractors, so their output can't change.
 		const fromExtractor = !!result?.extractorType;
 
-		// If result has very little content, try again without clutter removal
-		if (!fromExtractor && (result?.wordCount ?? 0) < 200) {
-			this._log('Initial parse returned very little content, trying again');
-			const retryResult = this.parseInternal({
-				removePartialSelectors: false
-			});
-
-			// Only use the retry if it produces significantly more content.
-			// A small increase likely means partial selectors correctly removed
-			// clutter (author blocks, related articles, etc.) from a short article.
-			// A large increase (2x+) suggests partial selectors were too aggressive.
-			if (retryResult && (!result || retryResult.wordCount > result.wordCount * 2)) {
-				this._log('Retry produced more content');
-				result = retryResult;
-			}
-		}
-
-		// If still very little content, the page may be an index/listing page
-		// or a page that reveals content at runtime from a hidden wrapper.
-		// Retry once with hidden-element removal disabled.
+		// If very little content was found, target the largest hidden subtree directly
+		// (e.g. pages that reveal article content at runtime from a hidden wrapper).
 		if (!fromExtractor && (result?.wordCount ?? 0) < 50) {
-			this._log('Still very little content, retrying without hidden-element removal');
-			const hiddenRetry = this.parseInternal({
-				removeHiddenElements: false
-			});
-			if (hiddenRetry && (!result || hiddenRetry.wordCount > result.wordCount * 2)) {
-				this._log('Hidden-element retry produced more content');
-				result = hiddenRetry;
-			}
-
-			// Try targeting the largest hidden subtree directly to avoid body-level
-			// leftovers (e.g. FPS counters) when hidden content is the real article.
 			let hiddenSelector: string | undefined;
 			try {
 				hiddenSelector = this.findLargestHiddenContentSelector();
@@ -165,22 +139,6 @@ export class Defuddle {
 					this._log('Hidden-selector retry produced better focused content');
 					result = hiddenSelectorRetry;
 				}
-			}
-		}
-
-		// If still very little content, the page may be an index/listing page
-		// where card elements were scored as non-content or removed by partial
-		// selectors (e.g. "post-preview"). Retry with both disabled.
-		if (!fromExtractor && (result?.wordCount ?? 0) < 50) {
-			this._log('Still very little content, retrying without scoring/partial selectors (possible index page)');
-			const indexRetry = this.parseInternal({
-				removeLowScoring: false,
-				removePartialSelectors: false,
-				removeContentPatterns: false
-			});
-			if (indexRetry && (!result || indexRetry.wordCount > result.wordCount)) {
-				this._log('Index page retry produced more content');
-				result = indexRetry;
 			}
 		}
 
@@ -860,7 +818,7 @@ export class Defuddle {
 			if (!doProfile) return fn();
 			const t = performance.now();
 			const result = fn();
-			profile[name] = Math.round(performance.now() - t);
+			profile[name] = (profile[name] ?? 0) + Math.round(performance.now() - t);
 			return result;
 		};
 
@@ -980,7 +938,7 @@ export class Defuddle {
 			profileStep('applyMobileStyles', () => this.applyMobileStyles(clone, mobileStyles));
 
 			// Find main content
-			const mainContent = profileStep('findMainContent', (): Element | null => {
+			let mainContent = profileStep('findMainContent', (): Element | null => {
 				let found: Element | null = null;
 				if (options.contentSelector) {
 					try {
@@ -1057,14 +1015,14 @@ export class Defuddle {
 			// Remove small images
 			profileStep('removeSmallImages', () => {
 				if (options.removeSmallImages) {
-					removeSmallImages(clone, smallImages, this.debug);
+					removeSmallImages(mainContent!, smallImages, this.debug);
 				}
 			});
 
 			// Remove hidden elements using computed styles
 			profileStep('removeHiddenElements', () => {
 				if (options.removeHiddenElements) {
-					removeHiddenElements(clone, this.debug, debugRemovals);
+					removeHiddenElements(mainContent!, this.debug, debugRemovals);
 				}
 			});
 
@@ -1072,25 +1030,29 @@ export class Defuddle {
 			// are anchored on the first <h1>, which some sites strip via class
 			// (e.g. Substack's .post-title) in the selector phase.
 			profileStep('removeEyebrowLabel', () => {
-				if (options.removeContentPatterns && mainContent) {
+				if (options.removeContentPatterns) {
 					removeEyebrowLabel(mainContent!, this.debug, debugRemovals);
 				}
 			});
 
-			// Remove clutter using selectors — deterministic removal of known
-			// non-content elements (nav, footer, .sidebar, etc.) by class/id.
-			// Runs before scoring so the heuristic scorer sees a cleaner DOM.
+			// Remove deterministic exact-selector clutter first, then snapshot
+			// mainContent so partial/scoring/pattern over-removals recover in one pass.
 			profileStep('removeBySelector', () => {
-				if (options.removeExactSelectors || options.removePartialSelectors) {
-					removeBySelector(
-						clone,
-						this.debug,
-						options.removeExactSelectors,
-						options.removePartialSelectors,
-						mainContent!,
-						debugRemovals,
-						options.removeHiddenElements === false
-					);
+				if (options.removeExactSelectors) {
+					removeBySelector(mainContent!, this.debug, true, false, mainContent!, debugRemovals, options.removeHiddenElements === false);
+				}
+			});
+
+			const wordsPostExact = countWords(mainContent.textContent || '');
+			const debugCountPostExact = debugRemovals.length;
+			const postExactSnap = !this._pipelineExtractor && wordsPostExact > 0 &&
+				(options.removePartialSelectors || options.removeLowScoring || options.removeContentPatterns)
+				? mainContent.cloneNode(true) as Element
+				: null;
+
+			profileStep('removeBySelector', () => {
+				if (options.removePartialSelectors) {
+					removeBySelector(mainContent!, this.debug, false, true, mainContent!, debugRemovals, false, !this._pipelineExtractor);
 				}
 			});
 
@@ -1098,17 +1060,26 @@ export class Defuddle {
 			// on link density, text ratios, and navigation indicators.
 			profileStep('removeLowScoring', () => {
 				if (options.removeLowScoring) {
-					ContentScorer.scoreAndRemove(clone, this.debug, debugRemovals, mainContent!);
+					ContentScorer.scoreAndRemove(mainContent!, this.debug, debugRemovals, mainContent!);
 				}
 			});
 
 			// Remove elements by content patterns (read time, boilerplate, article cards)
 			profileStep('removeByContentPattern', () => {
-				if (options.removeContentPatterns && mainContent) {
-					const url = this.options.url || this.doc.URL || '';
-					removeByContentPattern(mainContent!, this.debug, url, metadata.title || '', metadata.description || '', debugRemovals);
+				if (options.removeContentPatterns) {
+					removeByContentPattern(mainContent!, this.debug, url || '', metadata.title || '', metadata.description || '', debugRemovals);
 				}
 			});
+
+			// Index/listing page recovery: if removals left < 50 words and the
+			// pre-partial/scoring snapshot had more words, restore the snapshot.
+			if (postExactSnap) {
+				const wordsAfterAll = countWords(mainContent.textContent || '');
+				if (wordsAfterAll < 50 && wordsPostExact > wordsAfterAll) {
+					mainContent = postExactSnap;
+					debugRemovals.length = debugCountPostExact;
+				}
+			}
 
 			// Normalize the main content
 			profileStep('standardizeContent', () => {
