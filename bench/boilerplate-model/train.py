@@ -11,7 +11,7 @@ Options:
     --lr F                Learning rate (default: 0.08)
     --min-data-in-leaf N  Minimum samples per leaf (default: 50)
     --lambda-l2 F         L2 regularization (default: 5.0)
-    --fixture-weight F    Relative sample weight multiplier for fixture pages (default: 3.0)
+    --fixture-weight F    Relative sample weight multiplier for fixture pages (default: 30.0)
     --threshold F         Override keep/drop probability threshold (default: sweep on WCXB valid)
     --seed N              Random seed (default: 42)
     --write-src           Also write src/removals/boilerplate-model-data.ts directly
@@ -481,7 +481,7 @@ def main():
     parser.add_argument('--lr', type=float, default=0.08)
     parser.add_argument('--min-data-in-leaf', type=int, default=50)
     parser.add_argument('--lambda-l2', type=float, default=5.0)
-    parser.add_argument('--fixture-weight', type=float, default=3.0)
+    parser.add_argument('--fixture-weight', type=float, default=30.0)
     parser.add_argument('--threshold', type=float, default=None)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--write-src', action='store_true', help='Also write src/removals/boilerplate-model-data.ts')

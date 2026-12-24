@@ -266,4 +266,54 @@ describe('Boilerplate model runtime', () => {
 		expect(main.querySelector('blockquote p.related')).not.toBeNull();
 		expect(main.querySelector('img[alt="Book Cover"]')).not.toBeNull();
 	});
+
+	test('protects clean single-paragraph wrappers, sole-section lists, SVG media, and images before headings', () => {
+		const html = `<!doctype html><html><body><article>
+			<p>Opening paragraph with enough prose words and punctuation to anchor the article body cleanly.</p>
+			<div id="wrapper"><p>Short wrapped sentence.</p></div>
+			<div><svg viewBox="0 0 100 100"><text>2.0</text></svg></div>
+			<p>Another substantial prose paragraph with enough words and punctuation right before the book card.</p>
+			<div class="book-card">
+				<div><img src="/book.webp" alt="Cover"></div>
+				<h3>Book Title</h3>
+				<p>Another substantial prose paragraph with enough words and punctuation right after the heading.</p>
+			</div>
+			<h3>Section One</h3>
+			<ul><li><a href="/a">Single topic link</a></li></ul>
+			<h3>See also</h3>
+			<ul><li><a href="/b">Boilerplate link</a></li></ul>
+			<h3>Section Two</h3>
+			<p>Closing paragraph with enough prose words and punctuation to finish the article body cleanly.</p>
+		</article></body></html>`;
+
+		const doc = parseDocument(html, 'https://example.com/post');
+		const article = doc.querySelector('article')!;
+		const idx = (name: (typeof BOILERPLATE_FEATURE_NAMES)[number]) => BOILERPLATE_FEATURE_NAMES.indexOf(name);
+		const { blocks } = extractBoilerplateBlocks(article, { url: 'https://example.com/post' });
+
+		const wrapper = blocks.find(b => b.el.id === 'wrapper')!;
+		expect(wrapper.protected).toBe(true);
+		const svgWrap = blocks.find(b => b.el.querySelector('svg'))!;
+		expect(svgWrap.imgCount).toBe(1);
+		expect(svgWrap.protected).toBe(true);
+
+		const lists = blocks.filter(b => b.el.tagName === 'UL');
+		expect(lists[0].protected).toBe(true);
+		expect(lists[1].protected).toBe(false);
+
+		// Drop blocks with <= 5 words except headings/paragraphs: verifies wrapper defers to <p>,
+		// sole-section list survives, See also list drops, and image before heading is rescued
+		const wordsIdx = idx('words');
+		const tagIdx = idx('tag_bucket');
+		const model = decodeBoilerplateModel(encodeTestModel([
+			{ f: [wordsIdx], t: [5], l: [-1], r: [-2], v: [-2.0, 2.0] },
+			{ f: [tagIdx], t: [2.5], l: [-1], r: [-2], v: [2.5, 0.0] },
+		], 0.5));
+		removeBoilerplate(article, { url: 'https://example.com/post', model });
+		expect(article.textContent).toContain('Short wrapped sentence.');
+		expect(article.querySelector('svg')).not.toBeNull();
+		expect(article.querySelector('img[alt="Cover"]')).not.toBeNull();
+		expect(article.textContent).toContain('Single topic link');
+		expect(article.textContent).not.toContain('Boilerplate link');
+	});
 });

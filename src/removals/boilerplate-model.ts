@@ -372,7 +372,8 @@ function collectOutsideTextKeys(mainContent: Element, textCounts: Map<string, nu
 	const stack = Array.from(body.children).reverse();
 	while (stack.length > 0 && visited < 2500) {
 		const el = stack.pop()!;
-		if (el === mainContent || SKIP_TAGS.has(el.tagName) || el.tagName === 'SVG') continue;
+		const tag = el.tagName.toUpperCase();
+		if (el === mainContent || SKIP_TAGS.has(tag) || tag === 'SVG') continue;
 		visited++;
 		if (el.children.length === 0) {
 			const raw = el.textContent;
@@ -485,7 +486,7 @@ export function extractBoilerplateBlocks(
 		sameSigSiblings: number,
 		parentStats: SubtreeStats | null
 	): SubtreeStats {
-		const tag = el.tagName;
+		const tag = el.tagName.toUpperCase();
 		const sc = new Int32Array(17);
 		if (tag === 'P') sc[10] = 1;
 		else if (MEDIA_TAGS.has(tag)) sc[11] = 1;
@@ -818,9 +819,14 @@ export function extractBoilerplateBlocks(
 		const isProtectedListItem =
 			tag === 'LI' && !r.inL && (r.sm & CLUTTER_TOKEN_MASK) === 0 &&
 			(r.el.parentElement?.tagName === 'UL' || r.el.parentElement?.tagName === 'OL');
+		const prevEl = r.el.previousElementSibling;
+		const nextEl = r.el.nextElementSibling;
 		const isProtectedNestedList =
 			(tag === 'UL' || tag === 'OL') && !beforeProse && !afterProse && noClutter &&
-			r.el.parentElement?.tagName === 'LI';
+			(r.el.parentElement?.tagName === 'LI' || (
+				Boolean(prevEl && nextEl && HEADING_TAGS.has(prevEl.tagName) && HEADING_TAGS.has(nextEl.tagName)) &&
+				!BOILERPLATE_HEADING_RE.test(normalizeText(prevEl!.textContent || ''))
+			));
 		const isProtectedBibList =
 			tag === 'OL' && noClutter && c[13] >= 2 && c[2] / charsDenom < 0.5 && c[8] >= c[13];
 		const isProtectedMidInline =
@@ -839,6 +845,12 @@ export function extractBoilerplateBlocks(
 			!isReviewContainer &&
 			!(hasBpHeading && c[0] < mainWords * 0.85);
 
+		const isCleanParaWrapper =
+			tag === 'DIV' && !beforeProse && !afterProse && noClutter && !isReviewContainer && !hasBpHeading &&
+			c[10] === 1 && c[14] === 0 && c[15] === 0 && c[16] === 0 &&
+			r.el.children.length === 1 && r.el.children[0].tagName === 'P' &&
+			(r.el.textContent || '').trim() === (r.el.children[0].textContent || '').trim();
+
 		const isProtected =
 			Boolean(st.fl & 8) ||
 			isDominantWrapper ||
@@ -852,7 +864,8 @@ export function extractBoilerplateBlocks(
 			isProtectedBibList ||
 			isProtectedMidInline ||
 			isProtectedQuote ||
-			isProtectedCard;
+			isProtectedCard ||
+			isCleanParaWrapper;
 
 		const mainWordsDenom = Math.max(1, mainWords);
 		const selfSigShare = r.sgw / mainWordsDenom;
@@ -985,6 +998,7 @@ export function removeBoilerplate(mainContent: Element, options: BoilerplateOpti
 		let nextProse = false;
 		for (let j = i + 1; j < blocks.length; j++) {
 			if (!dropped[j] && blocks[j].isLeaf && blocks[j].words > 0) {
+				if (HEADING_TAGS.has(blocks[j].el.tagName)) continue;
 				nextProse = isKeptProse(blocks[j]);
 				break;
 			}

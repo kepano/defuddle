@@ -157,6 +157,7 @@ export const EXACT_SELECTORS = [
 
 	// footer
 	'footer',
+	'.footer',
 
 	// inputs, forms, elements
 	'.aside',
