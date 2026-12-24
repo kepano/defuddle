@@ -1,6 +1,6 @@
 import { FOOTNOTE_LIST_SELECTORS } from '../constants';
 import { DebugRemoval } from '../types';
-import { normalizeText, textPreview, logDebug } from '../utils';
+import { normalizeText, textPreview, logDebug, isCJK, TITLE_SEP_RE } from '../utils';
 import { getClassName } from '../utils/dom';
 import { BOILERPLATE_MODEL_B64 } from './boilerplate-model-data';
 
@@ -57,7 +57,6 @@ const CONTAINER_TAGS = tagSet(CONTAINER_STR);
 const CANDIDATE_BLOCK_TAGS = tagSet(`${CONTAINER_STR} P ${HEADING_STR} UL OL LI DL DT DD BLOCKQUOTE FIGURE FIGCAPTION TABLE FORM FIELDSET DETAILS ADDRESS`);
 const LANDMARK_TAGS = tagSet(LANDMARK_STR);
 const LANDMARK_ROLES = tagSet('complementary navigation banner contentinfo');
-const MATH_CLASSES = 'katex MathJax MathJax_Display MathJax_SVG'.split(' ');
 const CLUTTER_TOKEN_MASK = 0xff; // bits 0..7: ad, nav, related, social, comment, newsletter, author, breadcrumb
 const REVIEW_CONTAINER_RE = /(?:^|[^a-z])(?:(?:customer|product|global|individual|tab|woocommerce)[-_]?reviews?|reviews?[-_](?:list|section|container|wrapper|panel|col|preview|content|widget))(?:$|[^a-z])/i;
 const REVIEW_TEXT_RE = /\b(?:out of 5|verified purchase|found this (?:review )?helpful|(?:customer|global) ratings?|reviewed in\b|reviews? for this item)/i;
@@ -101,8 +100,10 @@ for (let g = 0; g < TOKEN_GROUPS.length; g++) {
 	}
 }
 
-const ASCII_PUNCT = new Uint8Array(128);
-for (const ch of '!"#%&\'()*,-./:;?@[\\]_{}') ASCII_PUNCT[ch.charCodeAt(0)] = 1;
+const codeSet = (s: string) => new Set(Array.from(s, c => c.charCodeAt(0)));
+const PUNCT_CODES = codeSet('!"#%&\'()*,-./:;?@[\\]_{}。，！？…—–');
+const SENTENCE_END_CODES = codeSet('.!?。！？…');
+const CLOSING_QUOTE_CODES = codeSet('"\')]”’」』');
 
 const decodeBase64 = (b64: string): Uint8Array => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
 
@@ -110,15 +111,16 @@ function f16ToF32(h: number): number {
 	const sign = h & 0x8000 ? -1 : 1;
 	const exp = (h >>> 10) & 0x1f;
 	const mant = h & 0x3ff;
-	if (exp === 0) return sign * 6.103515625e-5 * (mant / 1024);
+	if (exp === 0) return sign * mant * 2 ** -24;
 	if (exp === 31) return mant ? NaN : sign * Infinity;
-	return sign * Math.pow(2, exp - 15) * (1 + mant / 1024);
+	return sign * 2 ** (exp - 15) * (1 + mant / 1024);
 }
 
 export function decodeBoilerplateModel(bytes: Uint8Array): CompiledBoilerplateModel {
-	if (bytes.byteLength < 28) throw new Error('Invalid DFMB');
 	const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-	if (dv.getUint32(0, true) !== MAGIC || dv.getUint8(4) !== MODEL_VERSION) throw new Error('Invalid DFMB');
+	if (bytes.byteLength < 28 || dv.getUint32(0, true) !== MAGIC || dv.getUint8(4) !== MODEL_VERSION) {
+		throw new Error('Invalid DFMB');
+	}
 	const numTrees = dv.getUint16(6, true);
 	const numFeatures = dv.getUint16(8, true);
 	const threshold = dv.getFloat32(12, true);
@@ -181,8 +183,7 @@ export function decodeBoilerplateModel(bytes: Uint8Array): CompiledBoilerplateMo
 
 	const leaf = new Float32Array(totalLeaves);
 	for (let i = 0; i < totalLeaves; i++) {
-		const v = bytes[off++];
-		leaf[i] = (v < 128 ? v : v - 256) * leafScale;
+		leaf[i] = dv.getInt8(off++) * leafScale;
 	}
 
 	return {
@@ -204,17 +205,11 @@ let cachedModel: CompiledBoilerplateModel | null | undefined;
 
 export function getBoilerplateModel(): CompiledBoilerplateModel | null {
 	if (cachedModel !== undefined) return cachedModel;
-	if (!BOILERPLATE_MODEL_B64) {
-		cachedModel = null;
-		return null;
-	}
-	cachedModel = decodeBoilerplateModel(decodeBase64(BOILERPLATE_MODEL_B64));
-	return cachedModel;
+	return (cachedModel = BOILERPLATE_MODEL_B64 ? decodeBoilerplateModel(decodeBase64(BOILERPLATE_MODEL_B64)) : null);
 }
 
 export function isBoilerplateModelEnabled(): boolean {
-	const model = getBoilerplateModel();
-	return model !== null && model.numTrees > 0;
+	return (getBoilerplateModel()?.numTrees ?? 0) > 0;
 }
 
 export function evalBoilerplateForest(model: CompiledBoilerplateModel, features: Float32Array): number {
@@ -234,49 +229,14 @@ export function evalBoilerplateForest(model: CompiledBoilerplateModel, features:
 		}
 		margin += leaf[lOff + (-1 - node)];
 	}
-	if (margin >= 0) {
-		return 1 / (1 + Math.exp(-margin));
-	}
-	const e = Math.exp(margin);
-	return e / (1 + e);
-}
-
-function isCJK(code: number): boolean {
-	return (
-		(code >= 0x3040 && code <= 0x309f) ||
-		(code >= 0x30a0 && code <= 0x30ff) ||
-		(code >= 0x3400 && code <= 0x4dbf) ||
-		(code >= 0x4e00 && code <= 0x9fff) ||
-		(code >= 0xf900 && code <= 0xfaff) ||
-		(code >= 0xac00 && code <= 0xd7af)
-	);
-}
-
-function isSentenceEndChar(code: number): boolean {
-	return code === 46 || code === 33 || code === 63 || code === 0x3002 || code === 0xff01 || code === 0xff1f || code === 0x2026;
-}
-
-function isClosingQuoteOrParen(code: number): boolean {
-	return code === 34 || code === 39 || code === 41 || code === 93 || code === 0x201d || code === 0x2019 || code === 0x300d || code === 0x300f;
+	return 1 / (1 + Math.exp(-margin));
 }
 
 function tokenizeAttributeIntoMask(str: string | null, mask: number): number {
 	if (!str) return mask;
-	const len = str.length;
-	let start = -1;
-	for (let i = 0; i <= len; i++) {
-		const c = i < len ? str.charCodeAt(i) : 0;
-		const isAlnum = (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57);
-		if (isAlnum) {
-			if (start === -1) start = i;
-		} else if (start !== -1) {
-			const tokLen = i - start;
-			if (tokLen >= 2 && tokLen <= 20) {
-				const bit = TOKEN_BIT_MAP.get(str.slice(start, i).toLowerCase());
-				if (bit) mask |= bit;
-			}
-			start = -1;
-		}
+	for (const tok of str.split(/[^a-zA-Z0-9]+/)) {
+		const bit = TOKEN_BIT_MAP.get(tok.toLowerCase());
+		if (bit) mask |= bit;
 	}
 	return mask;
 }
@@ -301,13 +261,7 @@ function isProtectedElementNode(el: Element, tag: string): boolean {
 	if (tag === 'PRE' || tag === 'MATH' || tag === 'MJX-CONTAINER') return true;
 	if (el.id === 'footnotes') return true;
 	if (el.hasAttribute('data-callout') || el.hasAttribute('data-defuddle') || el.hasAttribute('data-mathml')) return true;
-	const cls = getClassName(el);
-	if (cls) {
-		if (cls.includes('callout')) return true;
-		for (let i = 0; i < MATH_CLASSES.length; i++) {
-			if (cls.includes(MATH_CLASSES[i])) return true;
-		}
-	}
+	if (/(?:callout|katex|MathJax)/.test(getClassName(el))) return true;
 	try {
 		if (el.matches(FOOTNOTE_LIST_SELECTORS)) return true;
 	} catch {}
@@ -344,7 +298,7 @@ function buildTitleVariants(title: string): string[] {
 	const norm = normalizeText(title);
 	if (!norm) return out;
 	out.push(norm);
-	const parts = title.split(/\s+(?:\||—|–|-|::)\s+/);
+	const parts = title.split(TITLE_SEP_RE);
 	if (parts.length > 1) {
 		const first = normalizeText(parts[0]);
 		if (first && first !== norm) out.push(first);
@@ -402,7 +356,6 @@ interface SubtreeStats {
 
 interface RawBlockRecord {
 	el: Element;
-	idx: number;
 	pIdx: number;
 	d: number;
 	sc: number;
@@ -422,20 +375,42 @@ interface RawBlockRecord {
 	tk: string;
 }
 
+// Bitmask: 1=hash, 2=sameHost, 4=parentPath
+export function classifyLinkHref(href: string, pageUrl: URL | null, pageHost: string, pagePath: string): number {
+	const trimmed = href.trim();
+	if (!trimmed) return 0;
+	if (trimmed.startsWith('#')) return 3;
+	if (!pageUrl || !pageHost) return 0;
+	try {
+		const resolved = new URL(trimmed, pageUrl);
+		if (resolved.hostname.toLowerCase().replace(/^www\./, '') !== pageHost) return 0;
+		const linkPath = resolved.pathname;
+		const isHash = Boolean(resolved.hash) && linkPath === pagePath;
+		const linkDir = linkPath.replace(/\/[^/]*$/, '/');
+		const isParentIndex = /^index\.(html?|php)$/i.test(linkPath.split('/').pop() || '') && pagePath.startsWith(linkDir);
+		const parentPrefix = linkPath.endsWith('/') ? linkPath : `${linkPath}/`;
+		const isParentPath = linkPath !== '/' && linkPath !== pagePath && (pagePath.startsWith(parentPrefix) || isParentIndex);
+		return 2 | (isHash ? 1 : 0) | (isParentPath ? 4 : 0);
+	} catch {
+		return 0;
+	}
+}
+
+export function parsePageUrl(url?: string): [URL | null, string, string] {
+	if (url) {
+		try {
+			const parsed = new URL(url);
+			return [parsed, parsed.hostname.toLowerCase().replace(/^www\./, ''), parsed.pathname];
+		} catch {}
+	}
+	return [null, '', ''];
+}
+
 export function extractBoilerplateBlocks(
 	mainContent: Element,
 	options: { url?: string; title?: string } = {}
 ): { blocks: BoilerplateBlock[]; mainWords: number; mainChars: number } {
-	let parsedUrl: URL | null = null;
-	let pageHost = '';
-	let pagePath = '';
-	if (options.url) {
-		try {
-			parsedUrl = new URL(options.url);
-			pageHost = parsedUrl.hostname.toLowerCase().replace(/^www\./, '');
-			pagePath = parsedUrl.pathname;
-		} catch {}
-	}
+	const [parsedUrl, pageHost, pagePath] = parsePageUrl(options.url);
 	const titleVariants = buildTitleVariants(options.title || '');
 
 	const textCounts = new Map<string, number>();
@@ -449,27 +424,6 @@ export function extractBoilerplateBlocks(
 	let firstProseStart = -1;
 	let lastProseEnd = -1;
 	let mainProseWords = 0;
-
-	// Bitmask: 1=hash, 2=sameHost, 4=parentPath
-	function classifyLinkHref(href: string): number {
-		const trimmed = href.trim();
-		if (!trimmed) return 0;
-		if (trimmed.startsWith('#')) return 3;
-		if (!parsedUrl || !pageHost) return 0;
-		try {
-			const resolved = new URL(trimmed, parsedUrl);
-			if (resolved.hostname.toLowerCase().replace(/^www\./, '') !== pageHost) return 0;
-			const linkPath = resolved.pathname;
-			const isHash = Boolean(resolved.hash) && linkPath === pagePath;
-			const linkDir = linkPath.replace(/\/[^/]*$/, '/');
-			const isParentIndex = /^index\.(html?|php)$/i.test(linkPath.split('/').pop() || '') && pagePath.startsWith(linkDir);
-			const parentPrefix = linkPath.endsWith('/') ? linkPath : `${linkPath}/`;
-			const isParentPath = linkPath !== '/' && linkPath !== pagePath && (pagePath.startsWith(parentPrefix) || isParentIndex);
-			return 2 | (isHash ? 1 : 0) | (isParentPath ? 4 : 0);
-		} catch {
-			return 0;
-		}
-	}
 
 	function walk(
 		el: Element,
@@ -527,7 +481,7 @@ export function extractBoilerplateBlocks(
 			sc[3] = 1;
 			const href = el.getAttribute('href');
 			if (href) {
-				const info = classifyLinkHref(href);
+				const info = classifyLinkHref(href, parsedUrl, pageHost, pagePath);
 				if (info & 1) sc[4] = 1;
 				if (info & 2) sc[5] = 1;
 				if (info & 4) stats.fl |= 1;
@@ -535,18 +489,12 @@ export function extractBoilerplateBlocks(
 		}
 
 		// Determine if this element is a candidate block
-		let isCandidate = false;
-		if (depth > 0 && !childInProtected) {
-			if (CANDIDATE_BLOCK_TAGS.has(tag)) {
-				isCandidate = true;
-			} else if ((tag === 'TR' || tag === 'TD') && !inDataTable) {
-				isCandidate = true;
-			} else if (tag === 'TIME' && !inProseLeaf) {
-				isCandidate = true;
-			} else if ((tag === 'SPAN' || tag === 'A') && !inProseLeaf && !inLink && CONTAINER_TAGS.has(parentTag)) {
-				isCandidate = true;
-			}
-		}
+		const isCandidate = depth > 0 && !childInProtected && (
+			CANDIDATE_BLOCK_TAGS.has(tag) ||
+			((tag === 'TR' || tag === 'TD') && !inDataTable) ||
+			(tag === 'TIME' && !inProseLeaf) ||
+			((tag === 'SPAN' || tag === 'A') && !inProseLeaf && !inLink && CONTAINER_TAGS.has(parentTag))
+		);
 
 		const selfMask = depth > 0 ? computeAttrTokenMask(el, isHeading) : 0;
 		const ancMask = depth > 0 ? (ancMask1 | ancMask2) : 0;
@@ -558,7 +506,6 @@ export function extractBoilerplateBlocks(
 			myBlockIdx = rawBlocks.length;
 			myRecord = {
 				el,
-				idx: myBlockIdx,
 				pIdx: parentBlockIdx,
 				d: depth,
 				sc: startChar,
@@ -631,10 +578,10 @@ export function extractBoilerplateBlocks(
 						}
 						if (code >= 48 && code <= 57) {
 							sc[9]++;
-						} else if (code < 128 ? ASCII_PUNCT[code] === 1 : (code === 0x3002 || code === 0xff0c || code === 0xff01 || code === 0xff1f || code === 0x2026 || code === 0x2014 || code === 0x2013)) {
+						} else if (PUNCT_CODES.has(code)) {
 							sc[6]++;
 							if (code === 44 || code === 0xff0c) sc[7]++;
-							if (isSentenceEndChar(code)) sc[8]++;
+							if (SENTENCE_END_CODES.has(code)) sc[8]++;
 						}
 						stats.plc = stats.lc;
 						stats.lc = code;
@@ -784,7 +731,8 @@ export function extractBoilerplateBlocks(
 		const st = r.st;
 		const c = st.c;
 		// Skip completely empty elements (no words, images, forms, buttons, or inputs)
-		if (c[0] === 0 && c[11] === 0 && c[14] === 0 && c[15] === 0 && c[16] === 0) {
+		const noForm = c[14] + c[15] + c[16] === 0;
+		if (noForm && c[0] + c[11] === 0) {
 			continue;
 		}
 
@@ -796,7 +744,7 @@ export function extractBoilerplateBlocks(
 		const wordsDenom = Math.max(1, c[0]);
 		const linkDenom = Math.max(1, c[3]);
 		const subBlockDenom = Math.max(1, c[10] + c[13] + c[12]);
-		const endsSentence = isSentenceEndChar(st.lc) || (isClosingQuoteOrParen(st.lc) && isSentenceEndChar(st.plc)) ? 1 : 0;
+		const endsSentence = SENTENCE_END_CODES.has(st.lc) || (CLOSING_QUOTE_CODES.has(st.lc) && SENTENCE_END_CODES.has(st.plc)) ? 1 : 0;
 		const matchesTitle = r.tk ? (textMatchesTitle(r.tk, titleVariants) ? 1 : 0) : 0;
 		const repeatCount = r.tk ? Math.max(0, (textCounts.get(r.tk) || 0) - 1) : 0;
 		const parentLinkRatio = r.ps ? r.ps.c[2] / Math.max(1, r.ps.c[1]) : 0;
@@ -816,14 +764,15 @@ export function extractBoilerplateBlocks(
 			((r.sm & (CLUTTER_TOKEN_MASK & ~(1 << 1))) === 0) &&
 			r.nsw >= 8 &&
 			!(r.tk && BOILERPLATE_HEADING_RE.test(r.tk));
+		const pTag = r.el.parentElement?.tagName;
 		const isProtectedListItem =
 			tag === 'LI' && !r.inL && (r.sm & CLUTTER_TOKEN_MASK) === 0 &&
-			(r.el.parentElement?.tagName === 'UL' || r.el.parentElement?.tagName === 'OL');
+			(pTag === 'UL' || pTag === 'OL');
 		const prevEl = r.el.previousElementSibling;
 		const nextEl = r.el.nextElementSibling;
 		const isProtectedNestedList =
 			(tag === 'UL' || tag === 'OL') && !beforeProse && !afterProse && noClutter &&
-			(r.el.parentElement?.tagName === 'LI' || (
+			(pTag === 'LI' || (
 				Boolean(prevEl && nextEl && HEADING_TAGS.has(prevEl.tagName) && HEADING_TAGS.has(nextEl.tagName)) &&
 				!BOILERPLATE_HEADING_RE.test(normalizeText(prevEl!.textContent || ''))
 			));
@@ -847,9 +796,13 @@ export function extractBoilerplateBlocks(
 
 		const isCleanParaWrapper =
 			tag === 'DIV' && !beforeProse && !afterProse && noClutter && !isReviewContainer && !hasBpHeading &&
-			c[10] === 1 && c[14] === 0 && c[15] === 0 && c[16] === 0 &&
+			c[10] === 1 && noForm &&
 			r.el.children.length === 1 && r.el.children[0].tagName === 'P' &&
 			(r.el.textContent || '').trim() === (r.el.children[0].textContent || '').trim();
+		const isClosingLinks =
+			tag === 'P' && afterProse && !r.inL && ((r.sm | r.am) & 0x5ff) === 0 &&
+			c[3] >= 2 && c[0] <= 25 && noForm &&
+			prevEl?.tagName === 'P' && r.psw >= 10;
 
 		const isProtected =
 			Boolean(st.fl & 8) ||
@@ -865,7 +818,8 @@ export function extractBoilerplateBlocks(
 			isProtectedMidInline ||
 			isProtectedQuote ||
 			isProtectedCard ||
-			isCleanParaWrapper;
+			isCleanParaWrapper ||
+			isClosingLinks;
 
 		const mainWordsDenom = Math.max(1, mainWords);
 		const selfSigShare = r.sgw / mainWordsDenom;
@@ -951,7 +905,7 @@ export function removeBoilerplate(mainContent: Element, options: BoilerplateOpti
 		const f = block.features;
 		return (
 			f[30] >= 3 && f[50] >= 0.3 && f[51] < 0.35 && block.words <= 80 &&
-			f[39] === 0 && f[40] === 0 && f[41] === 0 && f[43] === 0 && f[44] === 0 && f[45] === 0 && f[53] === 0
+			f[39] + f[40] + f[41] + f[43] + f[44] + f[45] + f[53] === 0
 		);
 	};
 
@@ -981,20 +935,61 @@ export function removeBoilerplate(mainContent: Element, options: BoilerplateOpti
 		}
 	}
 
+	const setSubtree = (idx: number, val: number) => {
+		dropped[idx] = val;
+		for (let k = idx + 1; k < blocks.length && blocks[k].parentIndex >= idx; k++) dropped[k] = val;
+	};
+	const prevKeptLeaf = (idx: number): BoilerplateBlock | null => {
+		for (let j = idx - 1; j >= 0; j--) {
+			if (!dropped[j] && blocks[j].isLeaf && blocks[j].words > 0) return blocks[j];
+		}
+		return null;
+	};
+
+	// Drop a linked heading inside a partial card whose link repeats the preceding paragraph
+	for (let i = 0; i < blocks.length; i++) {
+		const b = blocks[i];
+		if (dropped[i] || b.protected || b.parentIndex < 0) continue;
+		const tag = b.el.tagName;
+		const f = b.features;
+		const isLinkedHeading =
+			(HEADING_TAGS.has(tag) && f[2] >= 0.95 && f[4] === 1) ||
+			(tag === 'A' && f[15] === 1 && f[13] + f[14] + f[16] === 0);
+		if (!isLinkedHeading) continue;
+		const href = (tag === 'A' ? b.el : b.el.querySelector('a[href]'))?.getAttribute('href');
+		if (!href || href.startsWith('#')) continue;
+		let cardIdx = b.parentIndex;
+		if (blocks[cardIdx].protected || blocks[cardIdx].words > 150) continue;
+		for (let p = blocks[cardIdx].parentIndex; p >= 0 && !blocks[p].protected && blocks[p].words <= 150; p = blocks[cardIdx].parentIndex) {
+			cardIdx = p;
+		}
+		let cardDropped = false;
+		for (let k = cardIdx + 1; k < blocks.length && blocks[k].parentIndex >= cardIdx; k++) {
+			if (dropped[k] && blocks[k].words > 0) {
+				cardDropped = true;
+				break;
+			}
+		}
+		if (!cardDropped) continue;
+		const prev = prevKeptLeaf(i);
+		if (prev?.el.tagName === 'P') {
+			for (const a of prev.el.querySelectorAll('a[href]')) {
+				if (a.getAttribute('href') === href) {
+					setSubtree(i, 1);
+					break;
+				}
+			}
+		}
+	}
+
 	// Rescue unlinked media-only blocks whose nearest kept leaf neighbors on both sides are prose
 	const isKeptProse = (b: BoilerplateBlock): boolean => b.words >= 10 && b.features[2] < 0.5;
 	for (let i = 0; i < blocks.length; i++) {
 		const b = blocks[i];
 		if (!dropped[i] || (b.parentIndex >= 0 && dropped[b.parentIndex])) continue;
 		if (b.imgCount === 0 || b.words > 0 || b.features[4] > 0 || b.features[39] > 0) continue;
-		let prevProse = false;
-		for (let j = i - 1; j >= 0; j--) {
-			if (!dropped[j] && blocks[j].isLeaf && blocks[j].words > 0) {
-				prevProse = isKeptProse(blocks[j]);
-				break;
-			}
-		}
-		if (!prevProse) continue;
+		const prev = prevKeptLeaf(i);
+		if (!prev || !isKeptProse(prev)) continue;
 		let nextProse = false;
 		for (let j = i + 1; j < blocks.length; j++) {
 			if (!dropped[j] && blocks[j].isLeaf && blocks[j].words > 0) {
@@ -1003,12 +998,7 @@ export function removeBoilerplate(mainContent: Element, options: BoilerplateOpti
 				break;
 			}
 		}
-		if (nextProse) {
-			dropped[i] = 0;
-			for (let j = i + 1; j < blocks.length && blocks[j].parentIndex >= i; j++) {
-				dropped[j] = 0;
-			}
-		}
+		if (nextProse) setSubtree(i, 0);
 	}
 
 	let removed = 0;

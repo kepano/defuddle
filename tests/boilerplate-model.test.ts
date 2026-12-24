@@ -316,4 +316,48 @@ describe('Boilerplate model runtime', () => {
 		expect(article.textContent).toContain('Single topic link');
 		expect(article.textContent).not.toContain('Boilerplate link');
 	});
+
+	test('keeps short closing cross-reference paragraphs inside body and drops redundant linked card headings', () => {
+		const html = `<!doctype html><html><body><article>
+			<p>In their book <a href="https://example.org/book">A Pattern Language</a>, the authors defined architectural patterns for designing towns and buildings.</p>
+			<div class="book-card">
+				<div><img src="/cover.webp" alt="A Pattern Language"></div>
+				<div class="metadata">
+					<a href="https://example.org/book"><h3>A Pattern Language</h3></a>
+					<span>Author Name</span>
+					<div class="description"><p>The book outlined a number of solutions for architecture and urban planning design across many domains.</p></div>
+				</div>
+			</div>
+			<p>Another body paragraph mentioning <a href="https://example.org/tool">Tool X</a> before a real section heading about it.</p>
+			<h3><a href="https://example.org/tool">Tool X</a></h3>
+			<p>That is what the speaker said, and everyone in the hall was gratified by the closing words.</p>
+			<p class="seealso">See also: <a href="/ref/1">Ref 1</a>; <a href="/ref/2">Ref 2</a>; <a href="/ref/3">Ref 3</a></p>
+		</article></body></html>`;
+
+		const doc = parseDocument(html, 'https://example.com/post');
+		const article = doc.querySelector('article')!;
+		const idx = (name: (typeof BOILERPLATE_FEATURE_NAMES)[number]) => BOILERPLATE_FEATURE_NAMES.indexOf(name);
+		const { blocks } = extractBoilerplateBlocks(article, { url: 'https://example.com/post' });
+
+		const seeAlso = blocks.find(b => b.el.className === 'seealso')!;
+		expect(seeAlso.protected).toBe(true);
+
+		// Model drops short blocks (<= 2 words) and after-prose blocks, while keeping 3-word linked headings
+		const wordsIdx = idx('words');
+		const afterIdx = idx('after_last_prose');
+		const model = decodeBoilerplateModel(encodeTestModel([
+			{ f: [wordsIdx], t: [2], l: [-1], r: [-2], v: [-2.0, 2.0] },
+			{ f: [afterIdx], t: [0.5], l: [-1], r: [-2], v: [0.5, -3.0] },
+		], 0.5));
+		removeBoilerplate(article, { url: 'https://example.com/post', model });
+
+		// Closing cross-reference paragraph survives
+		expect(article.querySelector('p.seealso')).not.toBeNull();
+		// Redundant linked card heading is dropped once card metadata ("Author Name") drops; image & prose survive
+		expect(article.querySelector('.book-card h3')).toBeNull();
+		expect(article.querySelector('.book-card img')).not.toBeNull();
+		expect(article.textContent).toContain('The book outlined');
+		// Standalone linked heading outside a card survives
+		expect(article.querySelector('h3 a[href="https://example.org/tool"]')).not.toBeNull();
+	});
 });

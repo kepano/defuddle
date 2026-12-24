@@ -1,5 +1,6 @@
 import { DebugRemoval } from '../types';
-import { countWords, normalizeText, textPreview } from '../utils';
+import { countWords, normalizeText, textPreview, TITLE_SEP_RE } from '../utils';
+import { classifyLinkHref, parsePageUrl } from './boilerplate-model';
 
 export interface ContentPatternOptions {
 	url?: string;
@@ -51,25 +52,10 @@ function collectNodesBeforeFirstProse(root: Element): Set<Element> {
 	return before;
 }
 
-function isParentPathLink(href: string, pageUrl: URL, pageHost: string, pagePath: string): boolean {
-	if (!href || /^(?:#|mailto:|javascript:)/i.test(href)) return false;
-	try {
-		const resolved = new URL(href, pageUrl);
-		if (resolved.hostname.toLowerCase().replace(/^www\./, '') !== pageHost) return false;
-		const linkPath = resolved.pathname;
-		if (linkPath === '/' || linkPath === pagePath) return false;
-		const prefix = linkPath.endsWith('/') ? linkPath : `${linkPath}/`;
-		if (pagePath.startsWith(prefix)) return true;
-		const file = linkPath.split('/').pop() || '';
-		if (/^index\.(?:html?|php)$/i.test(file) && pagePath.startsWith(linkPath.slice(0, -file.length))) return true;
-	} catch {}
-	return false;
-}
-
 function removeLeadingMetadata(root: Element, beforeFirstProse: Set<Element>, options: ContentPatternOptions): void {
 	const rawTitle = options.title || '';
 	const normTitle = normalizeText(rawTitle);
-	const titleParts = rawTitle.split(/\s+(?:\||—|–|-|::)\s+/);
+	const titleParts = rawTitle.split(TITLE_SEP_RE);
 	const normTitlePrefix = titleParts.length > 1 ? normalizeText(titleParts[0]) : '';
 	const normDesc = normalizeText(options.description || '');
 
@@ -125,16 +111,7 @@ function removeLeadingMetadata(root: Element, beforeFirstProse: Set<Element>, op
 }
 
 function removeBreadcrumbsAndToc(root: Element, beforeFirstProse: Set<Element>, options: ContentPatternOptions): void {
-	let pageUrl: URL | null = null;
-	let pageHost = '';
-	let pagePath = '';
-	if (options.url) {
-		try {
-			pageUrl = new URL(options.url);
-			pageHost = pageUrl.hostname.toLowerCase().replace(/^www\./, '');
-			pagePath = pageUrl.pathname;
-		} catch {}
-	}
+	const [pageUrl, pageHost, pagePath] = parsePageUrl(options.url);
 
 	for (const a of Array.from(root.querySelectorAll('a[href]'))) {
 		if (!a.parentNode || a.closest('#footnotes, pre, code, table')) continue;
@@ -145,7 +122,7 @@ function removeBreadcrumbsAndToc(root: Element, beforeFirstProse: Set<Element>, 
 			drop(target, 'back nav link', options);
 			continue;
 		}
-		if (pageUrl && pageHost && isParentPathLink(href, pageUrl, pageHost, pagePath)) {
+		if (pageUrl && pageHost && (classifyLinkHref(href, pageUrl, pageHost, pagePath) & 4)) {
 			const parent = a.parentElement;
 			if (!parent || (parent.tagName === 'P' && countWords(parent.textContent || '') > 10)) continue;
 			const target = parent !== root && countWords(parent.textContent || '') <= 10 && !parent.querySelector('h1, h2, h3, img, figure') ? parent : a;

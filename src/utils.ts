@@ -54,6 +54,8 @@ export function logDebug(debug: boolean, message: string, ...args: any[]): void 
 // CJK character ranges for use in regex character classes (BMP only)
 export const CJK_CHAR_RANGES = '\\u3040-\\u309f\\u30a0-\\u30ff\\u3400-\\u4dbf\\u4e00-\\u9fff\\uf900-\\ufaff\\uac00-\\ud7af';
 
+export const TITLE_SEP_RE = /\s+(?:\||—|–|-|::)\s+/;
+
 /**
  * Canonicalize text for title/heading comparison: normalize smart quotes,
  * dashes, ellipses, and whitespace; lowercase. Two strings that humans would
@@ -69,6 +71,17 @@ export function normalizeText(text: string): string {
 		.replace(/\s+/g, ' ')
 		.trim()
 		.toLowerCase();
+}
+
+export function isCJK(code: number): boolean {
+	return (
+		(code >= 0x3040 && code <= 0x309f) || // Hiragana
+		(code >= 0x30a0 && code <= 0x30ff) || // Katakana
+		(code >= 0x3400 && code <= 0x4dbf) || // CJK Extension A
+		(code >= 0x4e00 && code <= 0x9fff) || // CJK Unified Ideographs
+		(code >= 0xf900 && code <= 0xfaff) || // CJK Compatibility Ideographs
+		(code >= 0xac00 && code <= 0xd7af)    // Korean Hangul
+	);
 }
 
 /**
@@ -88,14 +101,7 @@ export function countWords(text: string): number {
 
 		// Check for CJK character ranges (BMP only — Extension B+ are
 		// surrogate pairs and would need codePointAt, rare in practice)
-		if (
-			(code >= 0x3040 && code <= 0x309f) || // Hiragana
-			(code >= 0x30a0 && code <= 0x30ff) || // Katakana
-			(code >= 0x3400 && code <= 0x4dbf) || // CJK Extension A
-			(code >= 0x4e00 && code <= 0x9fff) || // CJK Unified Ideographs
-			(code >= 0xf900 && code <= 0xfaff) || // CJK Compatibility Ideographs
-			(code >= 0xac00 && code <= 0xd7af)    // Korean Hangul
-		) {
+		if (isCJK(code)) {
 			cjkCount++;
 			inWord = false;
 		} else if (code <= 32) {

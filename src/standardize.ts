@@ -20,7 +20,7 @@ import { wrapRawLatexDelimiters, extractLatexFromImageSrc, LOOKS_LIKE_LATEX_RE }
 import { codeBlockRules } from './elements/code';
 import { headingRules, removePermalinkAnchors, isPermalinkAnchor } from './elements/headings';
 import { imageRules } from './elements/images';
-import { isElement, isTextNode, isSVGElement, getComputedStyle, logDebug, normalizeText } from './utils';
+import { isElement, isTextNode, isSVGElement, getComputedStyle, logDebug, normalizeText, TITLE_SEP_RE } from './utils';
 import { transferContent, isDirectTableChild, getClassName } from './utils/dom';
 import { isExtractorClass } from './utils/comments';
 
@@ -445,7 +445,7 @@ function standardizeHeadings(element: Element, title: string, doc: Document, sit
 		const normalizedTitle = normalizeText(title);
 		let titleWithoutSite = '';
 		if (site && title) {
-			const parts = title.split(/\s+(?:\||—|–|-|::)\s+/);
+			const parts = title.split(TITLE_SEP_RE);
 			if (parts.length > 1 && normalizeText(parts[parts.length - 1]) === normalizeText(site)) {
 				titleWithoutSite = normalizeText(parts.slice(0, -1).join(' - '));
 			}
@@ -456,7 +456,10 @@ function standardizeHeadings(element: Element, title: string, doc: Document, sit
 			normalizedTitle.length / firstH2Text.length >= 0.7 &&
 			!firstH2.parentElement?.querySelector(':scope > p')
 		);
-		if (firstH2Text && (firstH2Text === normalizedTitle || (titleWithoutSite && firstH2Text === titleWithoutSite) || isExpandedIntroTitle)) {
+		const normIssue = (s: string) =>
+			s.replace(/\s*(?:[·•|:-]\s*)?(?:(?:issue|pull request|discussion|bug)\s+)?\(?(#\d+)\)?$/, ' $1');
+		const normH2 = normIssue(firstH2Text);
+		if (firstH2Text && (normH2 === normIssue(normalizedTitle) || (titleWithoutSite && normH2 === normIssue(titleWithoutSite)) || isExpandedIntroTitle)) {
 			firstH2.remove();
 		}
 	}
