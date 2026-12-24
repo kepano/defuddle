@@ -17,7 +17,7 @@ import { ContentScorer, ContentScore } from './removals/scoring';
 import { findSmallImages, removeSmallImages } from './removals/small-images';
 import { removeHiddenElements } from './removals/hidden';
 import { removeBySelector } from './removals/selectors';
-import { removeByContentPattern, removeEyebrowLabel } from './removals/content-patterns';
+import { removeBoilerplate, isBoilerplateModelEnabled } from './removals/boilerplate-model';
 import { removeMetadataBlock } from './removals/metadata-block';
 import { getComputedStyle, countWords } from './utils';
 import { parseHTML, serializeHTML, decodeHTMLEntities, getClassName, classOrIdSelector, stripUnsafeElements } from './utils/dom';
@@ -1026,53 +1026,37 @@ export class Defuddle {
 				}
 			});
 
-			// Remove "eyebrow" category labels before selector removal — these
-			// are anchored on the first <h1>, which some sites strip via class
-			// (e.g. Substack's .post-title) in the selector phase.
-			profileStep('removeEyebrowLabel', () => {
-				if (options.removeContentPatterns) {
-					removeEyebrowLabel(mainContent!, this.debug, debugRemovals);
-				}
-			});
-
 			// Remove deterministic exact-selector clutter first, then snapshot
-			// mainContent so partial/scoring/pattern over-removals recover in one pass.
+			// mainContent so boilerplate over-removals recover in one pass.
 			profileStep('removeBySelector', () => {
 				if (options.removeExactSelectors) {
-					removeBySelector(mainContent!, this.debug, true, false, mainContent!, debugRemovals, options.removeHiddenElements === false);
+					removeBySelector(mainContent!, this.debug, true, mainContent!, debugRemovals, options.removeHiddenElements === false);
 				}
 			});
 
+			const runBoilerplateModel = Boolean(
+				options.removePartialSelectors && options.removeLowScoring && options.removeContentPatterns
+			);
 			const wordsPostExact = countWords(mainContent.textContent || '');
 			const debugCountPostExact = debugRemovals.length;
 			const postExactSnap = !this._pipelineExtractor && wordsPostExact > 0 &&
-				(options.removePartialSelectors || options.removeLowScoring || options.removeContentPatterns)
+				runBoilerplateModel && isBoilerplateModelEnabled()
 				? mainContent.cloneNode(true) as Element
 				: null;
 
-			profileStep('removeBySelector', () => {
-				if (options.removePartialSelectors) {
-					removeBySelector(mainContent!, this.debug, false, true, mainContent!, debugRemovals, false, !this._pipelineExtractor);
-				}
-			});
-
-			// Remove non-content blocks by scoring — heuristic removal based
-			// on link density, text ratios, and navigation indicators.
-			profileStep('removeLowScoring', () => {
-				if (options.removeLowScoring) {
-					ContentScorer.scoreAndRemove(mainContent!, this.debug, debugRemovals, mainContent!);
-				}
-			});
-
-			// Remove elements by content patterns (read time, boilerplate, article cards)
-			profileStep('removeByContentPattern', () => {
-				if (options.removeContentPatterns) {
-					removeByContentPattern(mainContent!, this.debug, url || '', metadata.title || '', metadata.description || '', debugRemovals);
+			profileStep('removeBoilerplate', () => {
+				if (runBoilerplateModel) {
+					removeBoilerplate(mainContent!, {
+						debug: this.debug,
+						debugRemovals,
+						url: url || '',
+						title: metadata.title || '',
+					});
 				}
 			});
 
 			// Index/listing page recovery: if removals left < 50 words and the
-			// pre-partial/scoring snapshot had more words, restore the snapshot.
+			// pre-boilerplate snapshot had more words, restore the snapshot.
 			if (postExactSnap) {
 				const wordsAfterAll = countWords(mainContent.textContent || '');
 				if (wordsAfterAll < 50 && wordsPostExact > wordsAfterAll) {
