@@ -4,75 +4,17 @@ import { normalizeText, textPreview, logDebug } from '../utils';
 import { getClassName } from '../utils/dom';
 import { BOILERPLATE_MODEL_B64 } from './boilerplate-model-data';
 
-export const BOILERPLATE_FEATURE_NAMES = [
-	// Text & density (10)
-	'words',
-	'chars',
-	'link_text_ratio',
-	'links_per_word',
-	'link_count',
-	'punct_per_word',
-	'comma_per_word',
-	'sentence_ends_per_word',
-	'ends_sentence',
-	'digit_ratio',
-	// Link structure (3)
-	'hash_link_ratio',
-	'same_host_link_ratio',
-	'parent_path_link',
-	// Subtree element counts (9)
-	'p_count',
-	'img_count',
-	'h_count',
-	'li_count',
-	'form_count',
-	'button_count',
-	'input_count',
-	'words_per_block',
-	'is_leaf_block',
-	// Position, depth & share inside mainContent (8)
-	'depth',
-	'pos_char_ratio',
-	'end_char_ratio',
-	'pos_order_ratio',
-	'word_share',
-	'main_total_words',
-	'before_first_prose',
-	'after_last_prose',
-	// Sibling, repetition & local context (8)
-	'same_sig_siblings',
-	'text_repeat_count',
-	'matches_title',
-	'has_time',
-	'prev_sibling_words',
-	'next_sibling_words',
-	'prev_is_heading_or_colon',
-	'parent_link_ratio',
-	// Semantic tag & landmark (2)
-	'tag_bucket',
-	'in_landmark',
-	// Coarse class/id/role token flags: 0=none, 1=ancestor, 2=self (10)
-	'tok_ad',
-	'tok_nav',
-	'tok_related',
-	'tok_social',
-	'tok_comment',
-	'tok_newsletter',
-	'tok_author',
-	'tok_breadcrumb',
-	'tok_tag',
-	'tok_content',
-] as const;
-
-export const NUM_BOILERPLATE_FEATURES = BOILERPLATE_FEATURE_NAMES.length;
+// Keep in sync with BOILERPLATE_FEATURE_NAMES in boilerplate-features.ts
+export const NUM_BOILERPLATE_FEATURES = 54;
 
 const MAGIC = 0x424d4644; // 'DFMB' little-endian
-const MODEL_VERSION = 1;
+const MODEL_VERSION = 2;
 
 export interface CompiledBoilerplateModel {
 	numTrees: number;
 	numFeatures: number;
 	threshold: number;
+	baseScore: number;
 	nodeOffsets: Int32Array;
 	leafOffsets: Int32Array;
 	feat: Uint8Array;
@@ -102,24 +44,19 @@ export interface BoilerplateOptions {
 	model?: CompiledBoilerplateModel | null;
 }
 
-const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
-const HEADING_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
-const MEDIA_TAGS = new Set(['IMG', 'PICTURE', 'VIDEO', 'SVG']);
-const INPUT_TAGS = new Set(['INPUT', 'SELECT', 'TEXTAREA']);
-const PROSE_LEAF_TAGS = new Set(['P', 'LI', 'TD', 'TH', 'BLOCKQUOTE', 'FIGCAPTION', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
-const CONTAINER_TAGS = new Set(['DIV', 'SECTION', 'ARTICLE', 'MAIN', 'ASIDE', 'HEADER', 'FOOTER', 'NAV']);
-const CANDIDATE_BLOCK_TAGS = new Set([
-	'DIV', 'SECTION', 'ARTICLE', 'MAIN', 'ASIDE', 'HEADER', 'FOOTER', 'NAV',
-	'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
-	'UL', 'OL', 'LI', 'DL', 'DT', 'DD',
-	'BLOCKQUOTE', 'FIGURE', 'FIGCAPTION',
-	'TABLE', 'FORM', 'FIELDSET', 'DETAILS', 'ADDRESS',
-]);
-const LANDMARK_TAGS = new Set(['ASIDE', 'NAV', 'HEADER', 'FOOTER']);
-const LANDMARK_ROLES = new Set(['complementary', 'navigation', 'banner', 'contentinfo']);
-const MATH_CLASSES = ['katex', 'MathJax', 'MathJax_Display', 'MathJax_SVG'];
+const tagSet = (s: string) => new Set(s.split(' '));
+const SKIP_TAGS = tagSet('SCRIPT STYLE NOSCRIPT TEMPLATE');
+const HEADING_TAGS = tagSet('H1 H2 H3 H4 H5 H6');
+const MEDIA_TAGS = tagSet('IMG PICTURE VIDEO SVG');
+const INPUT_TAGS = tagSet('INPUT SELECT TEXTAREA');
+const PROSE_LEAF_TAGS = tagSet('P LI TD TH BLOCKQUOTE FIGCAPTION H1 H2 H3 H4 H5 H6');
+const CONTAINER_TAGS = tagSet('DIV SECTION ARTICLE MAIN ASIDE HEADER FOOTER NAV');
+const CANDIDATE_BLOCK_TAGS = tagSet('DIV SECTION ARTICLE MAIN ASIDE HEADER FOOTER NAV P H1 H2 H3 H4 H5 H6 UL OL LI DL DT DD BLOCKQUOTE FIGURE FIGCAPTION TABLE FORM FIELDSET DETAILS ADDRESS');
+const LANDMARK_TAGS = tagSet('ASIDE NAV HEADER FOOTER');
+const LANDMARK_ROLES = tagSet('complementary navigation banner contentinfo');
+const MATH_CLASSES = 'katex MathJax MathJax_Display MathJax_SVG'.split(' ');
 const CLUTTER_TOKEN_MASK = 0xff; // bits 0..7: ad, nav, related, social, comment, newsletter, author, breadcrumb
-const BOILERPLATE_HEADING_RE = /^(?:related(?:\s+(?:stories|articles|posts|reading|news|links|content))?|more\s+(?:news|stories|articles|posts|from\b.*)|recommended|read\s+(?:more|next)|further\s+reading|about\s+the\s+author|editorial\s+contact|subscribe|newsletter|leave\s+a\s+(?:comment|reply)|jump\s+to|table\s+of\s+contents|contents|latest\s+on\b.*|top\s+comment\b.*|see\s+also|share\b.*|tags?|categories)$/i;
+const BOILERPLATE_HEADING_RE = /^(?:related(?:\s+(?:stories|articles|posts|reading|news|links|content|items|products))?|explore\s+related\b.*|more\s+(?:news|stories|articles|posts|from\b.*)|recommended|read\s+(?:more|next)|further\s+reading|about\s+the\s+author|editorial\s+(?:contact|reviews?)|subscribe|newsletter|leave\s+a\s+(?:comment|reply)|jump\s+to|table\s+of\s+contents|contents|latest\s+on\b.*|top\s+comment\b.*|see\s+also|share\b.*|tags?|categories|trending|customer\s+reviews?|customers\s+say|most\s+helpful\b.*|sort\s+(?:and|&)\s+filter|you\s+may\s+also\s+like|similar\s+(?:items|products))$/i;
 
 const TAG_BUCKET_MAP: Record<string, number> = {
 	P: 0,
@@ -133,33 +70,35 @@ const TAG_BUCKET_MAP: Record<string, number> = {
 	ASIDE: 8, HEADER: 8, FOOTER: 8, NAV: 8,
 };
 
-const TOKEN_GROUPS: readonly (readonly string[])[] = [
+const TOKEN_GROUPS: readonly string[] = [
 	// 0: tok_ad
-	['ad', 'ads', 'advert', 'advertisement', 'advertising', 'sponsor', 'sponsored', 'promo', 'promotion', 'promotional', 'banner', 'commercial', 'affiliate'],
+	'ad ads advert advertisement advertising sponsor sponsored promo promotion promotional banner commercial affiliate',
 	// 1: tok_nav
-	['nav', 'navbar', 'navigation', 'menu', 'menubar', 'submenu', 'dropdown', 'toolbar', 'topbar', 'header', 'footer', 'sidebar', 'rail', 'toc', 'pagination', 'pager', 'skip'],
+	'nav navbar navigation menu menubar submenu dropdown toolbar topbar header footer sidebar rail toc pagination pager skip',
 	// 2: tok_related
-	['related', 'recommend', 'recommended', 'recommendations', 'trending', 'popular', 'more', 'suggested', 'recirc', 'further', 'readnext', 'upnext', 'outbrain', 'taboola', 'card', 'cards', 'teaser', 'tile', 'tiles'],
+	'related recommend recommended recommendations trending popular more suggested recirc further readnext upnext outbrain taboola card cards teaser tile tiles',
 	// 3: tok_social
-	['share', 'sharing', 'social', 'follow', 'tweet', 'facebook', 'twitter', 'linkedin', 'bookmark', 'like', 'reactions', 'emoji'],
+	'share sharing social follow tweet facebook twitter linkedin bookmark like reactions emoji',
 	// 4: tok_comment
-	['comment', 'comments', 'reply', 'replies', 'disqus', 'respond', 'responses', 'discussion', 'feedback'],
+	'comment comments reply replies disqus respond responses discussion feedback',
 	// 5: tok_newsletter
-	['newsletter', 'subscribe', 'subscription', 'signup', 'signin', 'login', 'cta', 'paywall', 'cookie', 'consent', 'modal', 'popup', 'overlay', 'upsell', 'donate'],
+	'newsletter subscribe subscription signup signin login cta paywall cookie consent modal popup overlay upsell donate',
 	// 6: tok_author
-	['author', 'byline', 'bio', 'minibio', 'avatar', 'meta', 'metadata', 'dateline', 'date', 'timestamp', 'published', 'updated', 'readtime', 'reading', 'eyebrow', 'kicker', 'subtitle', 'hero', 'info', 'infoline'],
+	'author byline bio minibio avatar meta metadata dateline date timestamp published updated readtime reading eyebrow kicker subtitle hero info infoline',
 	// 7: tok_breadcrumb
-	['breadcrumb', 'breadcrumbs', 'crumb', 'crumbs', 'bcrumb', 'backlink', 'backlinks'],
+	'breadcrumb breadcrumbs crumb crumbs bcrumb backlink backlinks',
 	// 8: tok_tag
-	['tag', 'tags', 'category', 'categories', 'topic', 'topics', 'taxonomy', 'label', 'labels', 'badge', 'badges', 'pill'],
+	'tag tags category categories topic topics taxonomy label labels badge badges pill',
 	// 9: tok_content
-	['content', 'article', 'post', 'entry', 'body', 'main', 'story', 'prose', 'markdown', 'text', 'editorial', 'docs', 'documentation', 'figure', 'caption', 'gallery'],
+	'content article post entry body main story prose markdown text editorial docs documentation figure caption gallery',
+	// 10: tok_commerce_ui
+	'review reviews rating ratings filter filters facet facets sort widget side cart checkout wishlist shipping warranty faq accordion carousel slider swatch',
 ];
 
 const TOKEN_BIT_MAP = new Map<string, number>();
 for (let g = 0; g < TOKEN_GROUPS.length; g++) {
 	const bit = 1 << g;
-	for (const tok of TOKEN_GROUPS[g]) {
+	for (const tok of TOKEN_GROUPS[g].split(' ')) {
 		TOKEN_BIT_MAP.set(tok, (TOKEN_BIT_MAP.get(tok) || 0) | bit);
 	}
 }
@@ -169,37 +108,24 @@ for (const c of [33, 34, 35, 37, 38, 39, 40, 41, 42, 44, 45, 46, 47, 58, 59, 63,
 	ASCII_PUNCT[c] = 1;
 }
 
-const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
 function decodeBase64(b64: string): Uint8Array {
-	const clean = b64.replace(/\s+/g, '');
-	if (!clean) return new Uint8Array(0);
-	if (typeof atob === 'function') {
-		const bin = atob(clean);
-		const out = new Uint8Array(bin.length);
-		for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-		return out;
-	}
-	const lut = new Int16Array(128).fill(-1);
-	for (let i = 0; i < BASE64_CHARS.length; i++) lut[BASE64_CHARS.charCodeAt(i)] = i;
-	const pad = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
-	const out = new Uint8Array((clean.length * 3) / 4 - pad);
-	let o = 0;
-	for (let i = 0; i < clean.length; i += 4) {
-		const a = lut[clean.charCodeAt(i)] & 63;
-		const b = lut[clean.charCodeAt(i + 1)] & 63;
-		const c = i + 2 < clean.length && clean[i + 2] !== '=' ? lut[clean.charCodeAt(i + 2)] & 63 : 0;
-		const d = i + 3 < clean.length && clean[i + 3] !== '=' ? lut[clean.charCodeAt(i + 3)] & 63 : 0;
-		const n = (a << 18) | (b << 12) | (c << 6) | d;
-		if (o < out.length) out[o++] = (n >> 16) & 255;
-		if (o < out.length) out[o++] = (n >> 8) & 255;
-		if (o < out.length) out[o++] = n & 255;
-	}
+	const bin = atob(b64);
+	const out = new Uint8Array(bin.length);
+	for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
 	return out;
 }
 
+function f16ToF32(h: number): number {
+	const sign = h & 0x8000 ? -1 : 1;
+	const exp = (h >>> 10) & 0x1f;
+	const mant = h & 0x3ff;
+	if (exp === 0) return sign * 6.103515625e-5 * (mant / 1024);
+	if (exp === 31) return mant ? NaN : sign * Infinity;
+	return sign * Math.pow(2, exp - 15) * (1 + mant / 1024);
+}
+
 export function decodeBoilerplateModel(bytes: Uint8Array): CompiledBoilerplateModel {
-	if (bytes.byteLength < 24) {
+	if (bytes.byteLength < 28) {
 		throw new Error('Boilerplate model binary too short');
 	}
 	const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -213,59 +139,74 @@ export function decodeBoilerplateModel(bytes: Uint8Array): CompiledBoilerplateMo
 	const numTrees = dv.getUint16(6, true);
 	const numFeatures = dv.getUint16(8, true);
 	const threshold = dv.getFloat32(12, true);
-	const totalNodes = dv.getUint32(16, true);
-	const totalLeaves = dv.getUint32(20, true);
+	const baseScore = dv.getFloat32(16, true);
+	const leafScale = dv.getFloat32(20, true);
+	const totalNodes = dv.getUint16(24, true);
+	const totalLeaves = dv.getUint16(26, true);
 
-	let off = 24;
+	let off = 28;
+	const topoOff = off;
+	const topoBytes = (totalNodes + totalLeaves + 7) >> 3;
+	off += topoBytes;
+
 	const nodeOffsets = new Int32Array(numTrees + 1);
+	const leafOffsets = new Int32Array(numTrees + 1);
+	const left = new Int8Array(totalNodes);
+	const right = new Int8Array(totalNodes);
+	let bitPos = 0;
 	let nSum = 0;
+	let lSum = 0;
+
 	for (let k = 0; k < numTrees; k++) {
 		nodeOffsets[k] = nSum;
-		nSum += bytes[off++];
+		leafOffsets[k] = lSum;
+		let localNodes = 0;
+		let localLeaves = 0;
+		const build = (): number => {
+			const bit = (bytes[topoOff + (bitPos >> 3)] >> (bitPos & 7)) & 1;
+			bitPos++;
+			if (bit === 0) return -1 - localLeaves++;
+			const idx = localNodes++;
+			left[nSum + idx] = build();
+			right[nSum + idx] = build();
+			return idx;
+		};
+		build();
+		nSum += localNodes;
+		lSum += localLeaves;
 	}
 	nodeOffsets[numTrees] = nSum;
-
-	const leafOffsets = new Int32Array(numTrees + 1);
-	let lSum = 0;
-	for (let k = 0; k < numTrees; k++) {
-		leafOffsets[k] = lSum;
-		lSum += bytes[off++];
-	}
 	leafOffsets[numTrees] = lSum;
 
-	const feat = bytes.slice(off, off + totalNodes);
-	off += totalNodes;
-
-	const left = new Int8Array(totalNodes);
+	const feat = new Uint8Array(totalNodes);
+	const featBytes = (totalNodes * 6 + 7) >> 3;
 	for (let i = 0; i < totalNodes; i++) {
-		const v = bytes[off++];
-		left[i] = v < 128 ? v : v - 256;
+		const bp = i * 6;
+		const bi = off + (bp >> 3);
+		const sh = bp & 7;
+		const lo = bytes[bi] >>> sh;
+		const hi = sh > 2 ? bytes[bi + 1] << (8 - sh) : 0;
+		feat[i] = (lo | hi) & 63;
 	}
-	const right = new Int8Array(totalNodes);
-	for (let i = 0; i < totalNodes; i++) {
-		const v = bytes[off++];
-		right[i] = v < 128 ? v : v - 256;
-	}
-
-	// Align to 4-byte boundary for Float32 arrays
-	const rem = off & 3;
-	if (rem) off += 4 - rem;
+	off += featBytes;
 
 	const thresh = new Float32Array(totalNodes);
 	for (let i = 0; i < totalNodes; i++) {
-		thresh[i] = dv.getFloat32(off, true);
-		off += 4;
+		thresh[i] = f16ToF32(dv.getUint16(off, true));
+		off += 2;
 	}
+
 	const leaf = new Float32Array(totalLeaves);
 	for (let i = 0; i < totalLeaves; i++) {
-		leaf[i] = dv.getFloat32(off, true);
-		off += 4;
+		const v = bytes[off++];
+		leaf[i] = (v < 128 ? v : v - 256) * leafScale;
 	}
 
 	return {
 		numTrees,
 		numFeatures,
 		threshold,
+		baseScore,
 		nodeOffsets,
 		leafOffsets,
 		feat,
@@ -294,8 +235,8 @@ export function isBoilerplateModelEnabled(): boolean {
 }
 
 export function evalBoilerplateForest(model: CompiledBoilerplateModel, features: Float32Array): number {
-	const { numTrees, nodeOffsets, leafOffsets, feat, left, right, thresh, leaf } = model;
-	let margin = 0;
+	const { numTrees, baseScore, nodeOffsets, leafOffsets, feat, left, right, thresh, leaf } = model;
+	let margin = baseScore;
 	for (let k = 0; k < numTrees; k++) {
 		const nOff = nodeOffsets[k];
 		const lOff = leafOffsets[k];
@@ -510,6 +451,7 @@ interface SubtreeStats {
 	hasProtected: boolean;
 	hasCandidateDescendant: boolean;
 	hasFormArticleDescendant: boolean;
+	firstHeadingText: string | null;
 	lastCode: number;
 	prevLastCode: number;
 	snippet: string | null; // short raw text up to 200 chars for text_repeat / title match
@@ -528,6 +470,7 @@ interface RawBlockRecord {
 	selfMask: number;
 	ancMask: number;
 	sameSigSiblings: number;
+	sameSigGroupWords: number;
 	prevSiblingWords: number;
 	nextSiblingWords: number;
 	prevIsHeadingOrColon: boolean;
@@ -562,6 +505,7 @@ export function extractBoilerplateBlocks(
 	let runningChars = 0;
 	let firstProseStart = -1;
 	let lastProseEnd = -1;
+	let mainProseWords = 0;
 
 	function classifyLinkHref(href: string): { isHash: boolean; isSameHost: boolean; isParentPath: boolean } {
 		const trimmed = href.trim();
@@ -630,6 +574,7 @@ export function extractBoilerplateBlocks(
 			hasProtected: false,
 			hasCandidateDescendant: false,
 			hasFormArticleDescendant: tag === 'H1' || tag === 'MAIN' || tag === 'ARTICLE' || el.getAttribute('role') === 'main',
+			firstHeadingText: null,
 			lastCode: 0,
 			prevLastCode: 0,
 			snippet: '',
@@ -699,6 +644,7 @@ export function extractBoilerplateBlocks(
 				selfMask,
 				ancMask,
 				sameSigSiblings,
+				sameSigGroupWords: 0,
 				prevSiblingWords: 0,
 				nextSiblingWords: 0,
 				prevIsHeadingOrColon: false,
@@ -831,6 +777,9 @@ export function extractBoilerplateBlocks(
 				if (cStats.hasProtected) stats.hasProtected = true;
 				if (cStats.hasCandidateDescendant || childBlockRec !== null) stats.hasCandidateDescendant = true;
 				if (cStats.hasFormArticleDescendant) stats.hasFormArticleDescendant = true;
+				if (stats.firstHeadingText === null && cStats.firstHeadingText !== null) {
+					stats.firstHeadingText = cStats.firstHeadingText;
+				}
 				if (cStats.lastCode !== 0) {
 					stats.prevLastCode = cStats.prevLastCode || stats.lastCode;
 					stats.lastCode = cStats.lastCode;
@@ -846,10 +795,22 @@ export function extractBoilerplateBlocks(
 			}
 		}
 
-		// Wire prev/next sibling stats for direct candidate children
+		// Wire prev/next sibling stats and same-signature sibling group word totals
+		const sigGroupWords = sigCounts ? new Map<string, number>() : null;
+		if (sigGroupWords) {
+			for (let i = 0; i < childRecords.length; i++) {
+				const sig = childSigs[i];
+				if ((sigCounts!.get(sig) || 0) >= 3) {
+					sigGroupWords.set(sig, (sigGroupWords.get(sig) || 0) + childRecords[i].stats.words);
+				}
+			}
+		}
 		for (let i = 0; i < childRecords.length; i++) {
 			const rec = childRecords[i].blockRecord;
 			if (!rec) continue;
+			if (sigGroupWords) {
+				rec.sameSigGroupWords = sigGroupWords.get(childSigs[i]) || 0;
+			}
 			if (i > 0) {
 				const prev = childRecords[i - 1];
 				rec.prevSiblingWords = prev.stats.words;
@@ -858,6 +819,10 @@ export function extractBoilerplateBlocks(
 			if (i + 1 < childRecords.length) {
 				rec.nextSiblingWords = childRecords[i + 1].stats.words;
 			}
+		}
+
+		if (isHeading && stats.firstHeadingText === null && stats.words >= 1 && stats.words <= 15 && stats.snippet) {
+			stats.firstHeadingText = normalizeText(stats.snippet);
 		}
 
 		if (myRecord) {
@@ -873,7 +838,7 @@ export function extractBoilerplateBlocks(
 					}
 				}
 			}
-			// Detect substantial prose leaf blocks for before_first_prose / after_last_prose
+			// Detect substantial prose leaf blocks for before_first_prose / after_last_prose / main_prose_ratio
 			if (!stats.hasCandidateDescendant && !nextInLandmark) {
 				const linkRatio = stats.linkChars / Math.max(1, stats.chars);
 				const isProse =
@@ -881,6 +846,7 @@ export function extractBoilerplateBlocks(
 					(tag === 'P' && stats.words >= 15 && linkRatio < 0.5) ||
 					(stats.words >= 20 && stats.sentenceEndCount >= 1 && linkRatio < 0.4);
 				if (isProse) {
+					mainProseWords += stats.words;
 					if (firstProseStart === -1) firstProseStart = startChar;
 					if (runningChars > lastProseEnd) lastProseEnd = runningChars;
 				}
@@ -894,6 +860,7 @@ export function extractBoilerplateBlocks(
 	const mainWords = rootStats.words;
 	const mainChars = Math.max(1, runningChars);
 	const totalBlocks = Math.max(1, rawBlocks.length);
+	const mainProseRatio = Math.min(1, mainProseWords / Math.max(1, mainWords));
 
 	const isListingPage = rawBlocks.filter(
 		rb => rb.el.tagName === 'ARTICLE' && !rb.inLandmark && ((rb.selfMask | rb.ancMask) & CLUTTER_TOKEN_MASK) === 0
@@ -1021,6 +988,10 @@ export function extractBoilerplateBlocks(
 			const bit = 1 << g;
 			f[40 + g] = (r.selfMask & bit) ? 2 : (r.ancMask & bit) ? 1 : 0;
 		}
+		f[50] = r.sameSigGroupWords / Math.max(1, mainWords);
+		f[51] = mainProseRatio;
+		f[52] = (r.selfMask & (1 << 10)) ? 2 : (r.ancMask & (1 << 10)) ? 1 : 0;
+		f[53] = s.firstHeadingText && BOILERPLATE_HEADING_RE.test(s.firstHeadingText) ? 1 : 0;
 
 		blocks.push({
 			el: r.el,

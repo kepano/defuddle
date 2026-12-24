@@ -192,7 +192,7 @@ export function standardizeContent(element: Element, metadata: DefuddleMetadata,
 	step('standardizeDropCaps', () => standardizeDropCaps(element));
 	step('standardizeSpaces', () => standardizeSpaces(element));
 	step('removeHtmlComments', () => removeHtmlComments(element));
-	step('standardizeHeadings', () => standardizeHeadings(element, metadata.title, doc));
+	step('standardizeHeadings', () => standardizeHeadings(element, metadata.title, doc, metadata.site));
 	step('wrapPreformattedCode', () => wrapPreformattedCode(element, doc));
 	step('standardizeElements', () => standardizeElements(element, doc, subProfile));
 	step('resolveSvgColors', () => resolveSvgColors(element, doc));
@@ -346,17 +346,22 @@ function removeTrailingHeadings(element: Element): void {
 		return false;
 	};
 
-	// Process all headings from bottom to top
+	// Process all headings from bottom to top, stopping if a run of 3+ trailing
+	// headings looks like a listing or collection rather than orphan subheadings.
 	const headings = Array.from(element.querySelectorAll('h1, h2, h3, h4, h5, h6'))
 		.reverse();
-
+	const trailing: Element[] = [];
 	for (const heading of headings) {
 		if (!hasContentAfter(heading)) {
+			trailing.push(heading);
+		} else {
+			break;
+		}
+	}
+	if (trailing.length > 0 && trailing.length < 3) {
+		for (const heading of trailing) {
 			heading.remove();
 			removedCount++;
-		} else {
-			// Stop processing once we find a heading with content after it
-			break;
 		}
 	}
 
@@ -412,7 +417,7 @@ export function removeOrphanedDividers(element: Element): void {
 	}
 }
 
-function standardizeHeadings(element: Element, title: string, doc: Document): void {
+function standardizeHeadings(element: Element, title: string, doc: Document, site: string = ''): void {
 	const h1s = element.getElementsByTagName('h1');
 
 	Array.from(h1s).forEach(h1 => {
@@ -427,7 +432,7 @@ function standardizeHeadings(element: Element, title: string, doc: Document): vo
 		h1.parentNode?.replaceChild(h2, h1);
 	});
 
-	// Remove first H2 if it matches title
+	// Remove first H2 if it matches title (or title with trailing site name stripped)
 	const h2s = element.getElementsByTagName('h2');
 	if (h2s.length > 0) {
 		const firstH2 = h2s[0];
@@ -438,7 +443,20 @@ function standardizeHeadings(element: Element, title: string, doc: Document): vo
 		}
 		const firstH2Text = normalizeText((firstH2.textContent || '').replace(permalinkText, ''));
 		const normalizedTitle = normalizeText(title);
-		if (normalizedTitle && normalizedTitle === firstH2Text) {
+		let titleWithoutSite = '';
+		if (site && title) {
+			const parts = title.split(/\s+(?:\||—|–|-|::)\s+/);
+			if (parts.length > 1 && normalizeText(parts[parts.length - 1]) === normalizeText(site)) {
+				titleWithoutSite = normalizeText(parts.slice(0, -1).join(' - '));
+			}
+		}
+		const isExpandedIntroTitle = Boolean(
+			normalizedTitle.length >= 12 &&
+			firstH2Text.startsWith(normalizedTitle) &&
+			normalizedTitle.length / firstH2Text.length >= 0.7 &&
+			!firstH2.parentElement?.querySelector(':scope > p')
+		);
+		if (firstH2Text && (firstH2Text === normalizedTitle || (titleWithoutSite && firstH2Text === titleWithoutSite) || isExpandedIntroTitle)) {
 			firstH2.remove();
 		}
 	}

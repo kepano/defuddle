@@ -80,11 +80,11 @@ export function removeHiddenElements(root: Document | Element, debug: boolean, d
 				if (token.endsWith(':hidden') && token.split(':').includes('empty') &&
 					!element.matches(':empty')) continue;
 
-				// Match exact "hidden"/"invisible" and variant prefixes like
+				// Match exact "hidden"/"invisible"/"w-condition-invisible" and variant prefixes like
 				// "sm:hidden", "lg:invisible". Skip Tailwind arbitrary variants
 				// containing "[" (e.g. "[&_.class]:hidden", "group-[.state]:hidden")
 				// — those are conditional state selectors, not unconditional hiding.
-				const isExact = token === 'hidden' || token === 'invisible';
+				const isExact = token === 'hidden' || token === 'invisible' || token === 'w-condition-invisible';
 				const isVariant = !token.includes('[') &&
 					(token.endsWith(':hidden') || token.endsWith(':invisible'));
 				const isSrOnly = SR_ONLY_TOKENS.has(token) && Boolean(element.closest('a')) && !isSrOnlyOnlyLinkLabel(element);

@@ -126,7 +126,7 @@ export class Defuddle {
 				this._log('Retrying with hidden content selector:', hiddenSelector);
 				const hiddenSelectorRetry = this.parseInternal({
 					removeHiddenElements: false,
-					removePartialSelectors: false,
+					removeLowScoring: false,
 					contentSelector: hiddenSelector
 				});
 				if (hiddenSelectorRetry && (
@@ -139,6 +139,14 @@ export class Defuddle {
 				)) {
 					this._log('Hidden-selector retry produced better focused content');
 					result = hiddenSelectorRetry;
+				}
+			}
+			// Fallback when inline styles (opacity:0, visibility:hidden, display:none) hid the content
+			if ((result?.wordCount ?? 0) < 50) {
+				const noHiddenRetry = this.parseInternal({ removeHiddenElements: false });
+				if (noHiddenRetry && noHiddenRetry.wordCount >= 100 && noHiddenRetry.wordCount >= (result?.wordCount ?? 0) * 3) {
+					this._log('Retrying without hidden-element removal produced substantially more content');
+					result = noHiddenRetry;
 				}
 			}
 		}
@@ -1031,7 +1039,7 @@ export class Defuddle {
 			// mainContent so boilerplate over-removals recover in one pass.
 			profileStep('removeBySelector', () => {
 				if (options.removeExactSelectors) {
-					removeBySelector(mainContent!, this.debug, true, mainContent!, debugRemovals, options.removeHiddenElements === false);
+					removeBySelector(mainContent!, this.debug, mainContent!, debugRemovals, options.removeHiddenElements === false);
 				}
 			});
 

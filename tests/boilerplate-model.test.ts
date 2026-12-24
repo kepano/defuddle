@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
+import { BOILERPLATE_FEATURE_NAMES } from '../src/removals/boilerplate-features';
 import {
-	BOILERPLATE_FEATURE_NAMES,
 	NUM_BOILERPLATE_FEATURES,
 	decodeBoilerplateModel,
 	evalBoilerplateForest,
@@ -10,61 +10,103 @@ import {
 } from '../src/removals/boilerplate-model';
 import { parseDocument } from './helpers';
 
+function f32ToF16(val: number): number {
+	const u32 = new Uint32Array(new Float32Array([val]).buffer)[0];
+	const sign = (u32 >>> 16) & 0x8000;
+	let exp = ((u32 >>> 23) & 0xff) - 127 + 15;
+	let mant = (u32 >>> 13) & 0x3ff;
+	if (exp <= 0) {
+		if (exp < -10) return sign;
+		return sign | ((mant | 0x400) >>> (1 - exp));
+	}
+	if (exp >= 31) return sign | 0x7c00;
+	if (((u32 >>> 12) & 1) && (((u32 & 0xfff) !== 0) || (mant & 1))) {
+		if (++mant === 0x400) { mant = 0; if (++exp >= 31) return sign | 0x7c00; }
+	}
+	return sign | (exp << 10) | mant;
+}
+
 function encodeTestModel(
 	trees: Array<{ f: number[]; t: number[]; l: number[]; r: number[]; v: number[] }>,
 	threshold = 0.5,
 	numFeatures = NUM_BOILERPLATE_FEATURES
 ): Uint8Array {
 	const numTrees = trees.length;
-	const nodeCounts = new Uint8Array(numTrees);
-	const leafCounts = new Uint8Array(numTrees);
-	let totalNodes = 0;
-	let totalLeaves = 0;
-	for (let k = 0; k < numTrees; k++) {
-		nodeCounts[k] = trees[k].f.length;
-		leafCounts[k] = trees[k].v.length;
-		totalNodes += trees[k].f.length;
-		totalLeaves += trees[k].v.length;
+	const topoBits: number[] = [];
+	const featArr: number[] = [];
+	const threshArr: number[] = [];
+	const rawLeaves: number[] = [];
+
+	for (const tr of trees) {
+		if (tr.f.length === 0) {
+			topoBits.push(0);
+			rawLeaves.push(tr.v[0]);
+			continue;
+		}
+		const ser = (node: number): void => {
+			if (node < 0) {
+				topoBits.push(0);
+				rawLeaves.push(tr.v[-1 - node]);
+			} else {
+				topoBits.push(1);
+				featArr.push(tr.f[node]);
+				threshArr.push(tr.t[node]);
+				ser(tr.l[node]);
+				ser(tr.r[node]);
+			}
+		};
+		ser(0);
 	}
-	const preFloat = 24 + numTrees * 2 + totalNodes * 3;
-	const pad = (4 - (preFloat & 3)) & 3;
-	const totalBytes = preFloat + pad + totalNodes * 4 + totalLeaves * 4;
+
+	const t0Leaves = trees.length ? trees[0].v.length : 0;
+	const baseScore = t0Leaves ? rawLeaves.slice(0, t0Leaves).reduce((a, b) => a + b, 0) / t0Leaves : 0;
+	const centered = rawLeaves.map((v, i) => (i < t0Leaves ? v - baseScore : v));
+	const maxAbs = centered.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+	const leafScale = maxAbs > 0 ? maxAbs / 127 : 1;
+
+	const totalNodes = featArr.length;
+	const totalLeaves = rawLeaves.length;
+	const topoLen = (topoBits.length + 7) >> 3;
+	const featLen = (totalNodes * 6 + 7) >> 3;
+	const totalBytes = 28 + topoLen + featLen + totalNodes * 2 + totalLeaves;
 	const buf = new Uint8Array(totalBytes);
 	const dv = new DataView(buf.buffer);
 	dv.setUint32(0, 0x424d4644, true); // 'DFMB'
-	dv.setUint8(4, 1);
+	dv.setUint8(4, 2);
 	dv.setUint8(5, 0);
 	dv.setUint16(6, numTrees, true);
 	dv.setUint16(8, numFeatures, true);
 	dv.setUint16(10, 0, true);
 	dv.setFloat32(12, threshold, true);
-	dv.setUint32(16, totalNodes, true);
-	dv.setUint32(20, totalLeaves, true);
+	dv.setFloat32(16, baseScore, true);
+	dv.setFloat32(20, leafScale, true);
+	dv.setUint16(24, totalNodes, true);
+	dv.setUint16(26, totalLeaves, true);
 
-	let off = 24;
-	buf.set(nodeCounts, off); off += numTrees;
-	buf.set(leafCounts, off); off += numTrees;
-	for (const tr of trees) {
-		for (const x of tr.f) buf[off++] = x;
+	let off = 28;
+	for (let i = 0; i < topoBits.length; i++) {
+		if (topoBits[i]) buf[off + (i >> 3)] |= 1 << (i & 7);
 	}
-	for (const tr of trees) {
-		for (const x of tr.l) buf[off++] = x & 0xff;
+	off += topoLen;
+	for (let i = 0; i < totalNodes; i++) {
+		const bp = i * 6;
+		const bi = off + (bp >> 3);
+		const sh = bp & 7;
+		buf[bi] |= (featArr[i] << sh) & 0xff;
+		if (sh > 2) buf[bi + 1] |= featArr[i] >>> (8 - sh);
 	}
-	for (const tr of trees) {
-		for (const x of tr.r) buf[off++] = x & 0xff;
-	}
-	off += pad;
-	for (const tr of trees) {
-		for (const x of tr.t) { dv.setFloat32(off, x, true); off += 4; }
-	}
-	for (const tr of trees) {
-		for (const x of tr.v) { dv.setFloat32(off, x, true); off += 4; }
+	off += featLen;
+	for (const x of threshArr) { dv.setUint16(off, f32ToF16(x), true); off += 2; }
+	for (const v of centered) {
+		const q = Math.max(-127, Math.min(127, Math.round(v / leafScale)));
+		buf[off++] = q & 0xff;
 	}
 	return buf;
 }
 
 describe('Boilerplate model runtime', () => {
 	test('loads bundled model weights and can be disabled with model: null', () => {
+		expect(BOILERPLATE_FEATURE_NAMES.length).toBe(NUM_BOILERPLATE_FEATURES);
 		expect(isBoilerplateModelEnabled()).toBe(true);
 		const doc = parseDocument('<html><body><article><p>Hello world.</p></article></body></html>');
 		expect(removeBoilerplate(doc.querySelector('article')!, { model: null })).toBe(0);
@@ -105,12 +147,12 @@ describe('Boilerplate model runtime', () => {
 		const proseFeat = new Float32Array(NUM_BOILERPLATE_FEATURES);
 		proseFeat[linkRatioIdx] = 0.1;
 		proseFeat[tokRelatedIdx] = 0;
-		expect(evalBoilerplateForest(model, proseFeat)).toBeCloseTo(1 / (1 + Math.exp(-2.5)), 5);
+		expect(evalBoilerplateForest(model, proseFeat)).toBeCloseTo(1 / (1 + Math.exp(-2.5)), 2);
 
 		const relatedFeat = new Float32Array(NUM_BOILERPLATE_FEATURES);
 		relatedFeat[linkRatioIdx] = 0.9;
 		relatedFeat[tokRelatedIdx] = 2;
-		expect(evalBoilerplateForest(model, relatedFeat)).toBeCloseTo(1 / (1 + Math.exp(3.5)), 5);
+		expect(evalBoilerplateForest(model, relatedFeat)).toBeCloseTo(1 / (1 + Math.exp(3.5)), 2);
 	});
 
 	test('extracts structural features in one walk and respects protection invariants', () => {
@@ -163,6 +205,8 @@ describe('Boilerplate model runtime', () => {
 		expect(related.features[idx('tok_related')]).toBe(2);
 		expect(related.features[idx('li_count')]).toBe(2);
 		expect(related.features[idx('h_count')]).toBe(1);
+		expect(related.features[idx('has_boilerplate_heading')]).toBe(1);
+		expect(related.features[idx('main_prose_ratio')]).toBeGreaterThan(0.3);
 
 		// Verify top-down pruning removes related-posts while keeping prose and pre
 		const tokRelatedIdx = idx('tok_related');

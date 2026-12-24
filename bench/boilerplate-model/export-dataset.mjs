@@ -19,10 +19,8 @@ const { findSmallImages, removeSmallImages } = require(join(repoRoot, 'dist/remo
 const { removeHiddenElements } = require(join(repoRoot, 'dist/removals/hidden.js'));
 const { removeBySelector } = require(join(repoRoot, 'dist/removals/selectors.js'));
 const { removeMetadataBlock } = require(join(repoRoot, 'dist/removals/metadata-block.js'));
-const {
-	BOILERPLATE_FEATURE_NAMES,
-	extractBoilerplateBlocks,
-} = require(join(repoRoot, 'dist/removals/boilerplate-model.js'));
+const { BOILERPLATE_FEATURE_NAMES } = require(join(repoRoot, 'dist/removals/boilerplate-features.js'));
+const { extractBoilerplateBlocks } = require(join(repoRoot, 'dist/removals/boilerplate-model.js'));
 
 const SECOND_LEVEL_TLDS = new Set(['co', 'com', 'org', 'net', 'ac', 'gov']);
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
@@ -860,7 +858,7 @@ function prepareMainContent(doc, url) {
 	standardizeCallouts(mainContent);
 	removeSmallImages(mainContent, smallImages, false);
 	removeHiddenElements(mainContent, false);
-	removeBySelector(mainContent, false, true, mainContent, undefined, false);
+	removeBySelector(mainContent, false, mainContent, undefined, false);
 
 	return { mainContent, metadata };
 }
@@ -887,6 +885,10 @@ function main() {
 
 	const htmlDir = join(wcxbRoot, 'dev/html');
 	const gtDir = join(wcxbRoot, 'dev/ground-truth');
+	const overlapPath = join(repoRoot, 'model-notes/test-overlap.txt');
+	const overlapIds = existsSync(overlapPath)
+		? new Set(readFileSync(overlapPath, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean))
+		: new Set();
 
 	const header = [
 		'page_id',
@@ -907,6 +909,7 @@ function main() {
 
 	let stats = {
 		wcxbTotal: 0,
+		wcxbSkippedOverlap: 0,
 		wcxbTrainKept: 0,
 		wcxbTrainDroppedLowF1: 0,
 		wcxbValid: 0,
@@ -928,11 +931,15 @@ function main() {
 
 	const t0 = performance.now();
 
-	// 1. WCXB dev pages
+	// 1. WCXB dev pages (excluding dev/test overlap IDs)
 	const wcxbFiles = readdirSync(htmlDir).filter(f => f.endsWith('.html.gz')).sort();
 	for (const file of wcxbFiles) {
-		stats.wcxbTotal++;
 		const id = basename(file, '.html.gz');
+		if (overlapIds.has(id)) {
+			stats.wcxbSkippedOverlap++;
+			continue;
+		}
+		stats.wcxbTotal++;
 		const gtPath = join(gtDir, `${id}.json`);
 		if (!existsSync(gtPath)) { stats.wcxbSkipped++; continue; }
 
@@ -1139,7 +1146,7 @@ function main() {
 	const validLabeled = stats.rowsValidKeep + stats.rowsValidDrop;
 
 	console.log(`Exported dataset in ${elapsedSec}s to ${outDir}`);
-	console.log(`WCXB dev: ${stats.wcxbTotal} total -> ${stats.wcxbTrainKept} train kept, ${stats.wcxbTrainDroppedLowF1} train dropped (<0.75 oracle F1), ${stats.wcxbValid} valid, ${stats.wcxbSkipped} skipped`);
+	console.log(`WCXB dev: ${stats.wcxbTotal} kept (${stats.wcxbSkippedOverlap} test-overlap skipped) -> ${stats.wcxbTrainKept} train kept, ${stats.wcxbTrainDroppedLowF1} train dropped (<0.75 oracle F1), ${stats.wcxbValid} valid, ${stats.wcxbSkipped} skipped`);
 	console.log(`Fixtures: ${stats.fixturesTotal} total -> ${stats.fixturesUsed} used in train, ${stats.fixturesSkippedExtractor} skipped (extractor/no-main)`);
 	console.log(`Rows written: ${stats.rowsTotal} total (${BOILERPLATE_FEATURE_NAMES.length} features)`);
 	console.log(`  WCXB train labeled:    keep=${stats.rowsTrainKeep}, drop=${stats.rowsTrainDrop} (drop=${((100 * stats.rowsTrainDrop) / Math.max(1, stats.rowsTrainKeep + stats.rowsTrainDrop)).toFixed(1)}%)`);

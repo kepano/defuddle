@@ -14,11 +14,13 @@ const BYLINE_ONLY_RE = /^(?:(?:posted|written|published|updated)\s+)?by(?:\s+[^.
 const STATUS_BADGE_RE = /^(?:pinned|breaking|live|updated|featured|sponsored)$/i;
 const BACK_LINK_RE = /^(?:[←<-«‹]\s*)?back(?:\s+to\b.{0,40})?$/i;
 const TOC_HEADING_RE = /^(?:table of contents|contents)$/i;
-const RELATED_HEADING_RE = /^(?:related(?:\s+(?:stories|articles|posts|reading|news))?|more\s+(?:news|stories|articles)|for\s+more\s+on\s+this\s+topic)$/i;
+const RELATED_HEADING_RE = /^(?:related(?:\s+(?:stories|articles|posts|reading|news))?|more\s+(?:news|stories|articles))$/i;
+const COMMENT_CALLOUT_RE = /^(?:top|featured|highlighted|pinned)\s+comment\b/i;
 const TRAILING_PROMPT_RE = /^(?:leave\s+a\s+(?:comment|reply)|subscribe|sign\s+up\s+for\b.*|join\s+the\s+(?:discussion|conversation))$/i;
 const TRAILING_THIN_HEADING_RE = /^(?:see\s+also|further\s+reading|related(?:\s+(?:links|reading|articles|stories|posts))?)$/i;
-const REUSE_NOTICE_RE = /\b(?:re-?use\s+permitted\s+for\s+informational|non-commercial\s+or\s+personal\s+use\s+only|all\s+rights\s+reserved)\b/i;
+const COPYRIGHT_NOTICE_RE = /\b(?:all\s+rights\s+reserved|(?:non-?commercial|personal)\s+use\s+only)\b/i;
 const SUBSCRIBE_CTA_RE = /\bthanks\s+for\s+reading\b[\s\S]*\bsubscribe\b/i;
+const BREADCRUMB_SEP_RE = /\s(?:\||>|»|›|\/)\s/;
 
 const cleanText = (el: Element): string => (el.textContent || '').replace(/\s+/g, ' ').trim();
 
@@ -65,7 +67,10 @@ function isParentPathLink(href: string, pageUrl: URL, pageHost: string, pagePath
 }
 
 function removeLeadingMetadata(root: Element, beforeFirstProse: Set<Element>, options: ContentPatternOptions): void {
-	const normTitle = normalizeText(options.title || '');
+	const rawTitle = options.title || '';
+	const normTitle = normalizeText(rawTitle);
+	const titleParts = rawTitle.split(/\s+(?:\||—|–|-|::)\s+/);
+	const normTitlePrefix = titleParts.length > 1 ? normalizeText(titleParts[0]) : '';
 	const normDesc = normalizeText(options.description || '');
 
 	// Eyebrow label immediately before H1 (1-4 words, no sentence punctuation or media)
@@ -102,7 +107,7 @@ function removeLeadingMetadata(root: Element, beforeFirstProse: Set<Element>, op
 			READ_TIME_RE.test(text) ||
 			(el.tagName === 'P' && words <= 6 && (el.querySelector('time')?.textContent || '').trim() === text) ||
 			(words <= 15 && BYLINE_ONLY_RE.test(text) && !el.querySelector('p + p')) ||
-			(normTitle && el.tagName !== 'SPAN' && words <= 30 && normalizeText(text) === normTitle) ||
+			(normTitle && el.tagName !== 'SPAN' && words <= 30 && (normalizeText(text) === normTitle || (normTitlePrefix && normalizeText(text) === normTitlePrefix))) ||
 			(normDesc && words <= 30 && normalizeText(text) === normDesc) ||
 			(words <= 30 && /^current\s+time\s+in\b/i.test(text))
 		) {
@@ -148,6 +153,30 @@ function removeBreadcrumbsAndToc(root: Element, beforeFirstProse: Set<Element>, 
 		}
 	}
 
+	// Delimiter-separated breadcrumb trail (e.g. "Home | Section | Page") before main content
+	const firstH1 = root.querySelector('h1');
+	const beforeH1 = new Set<Element>();
+	if (firstH1) {
+		for (const el of root.querySelectorAll('*')) {
+			if (el === firstH1) break;
+			if (!el.contains(firstH1)) beforeH1.add(el);
+		}
+	}
+	for (const el of Array.from(root.querySelectorAll('p, div'))) {
+		if (!el.parentNode || el === root || el.closest('#footnotes, pre, code, table')) continue;
+		if (!beforeFirstProse.has(el) && !beforeH1.has(el)) continue;
+		if (el.querySelector('p, div, h1, h2, h3, table, pre, img, figure')) continue;
+		const links = el.querySelectorAll('a[href]');
+		if (links.length < 2) continue;
+		const text = cleanText(el);
+		if (countWords(text) > 20 || !BREADCRUMB_SEP_RE.test(text)) continue;
+		const firstHref = (links[0].getAttribute('href') || '').trim();
+		const firstText = cleanText(links[0]);
+		if (firstHref === '/' || /^home$/i.test(firstText)) {
+			drop(el, 'breadcrumb trail', options);
+		}
+	}
+
 	// Anchor-link list TOC and orphan TOC headings
 	for (const list of Array.from(root.querySelectorAll('ul, ol'))) {
 		if (!list.parentNode || list.closest('#footnotes') || list.parentElement?.closest('ul, ol')) continue;
@@ -173,9 +202,28 @@ function removeBoilerplateSections(root: Element, options: ContentPatternOptions
 	const hasOtherProse = (container: Element, skip: Element): boolean =>
 		Array.from(container.querySelectorAll('p')).some(p => p !== skip && isSubstantialProse(p));
 
-	// Inline / block related-story sections and boilerplate labels
+	const isDivider = (el: Element | null): boolean =>
+		Boolean(el && (el.tagName === 'HR' || (el.children.length === 1 && el.children[0].tagName === 'HR' && !cleanText(el))));
+
+	// Inline / block related-story sections, comment callouts, and boilerplate labels
 	for (const el of Array.from(root.querySelectorAll('h2, h3, h4, h5, h6, p'))) {
-		if (!el.parentNode || el.closest('#footnotes') || !RELATED_HEADING_RE.test(cleanText(el))) continue;
+		if (!el.parentNode || el.closest('#footnotes')) continue;
+		const text = cleanText(el);
+		if (COMMENT_CALLOUT_RE.test(text) && el.tagName !== 'P') {
+			const box = el.parentElement;
+			if (box && box !== root && countWords(box.textContent || '') < 150 &&
+				(box.querySelectorAll('p').length <= 1 || box.querySelector('a[href="#comments"]'))) {
+				drop(box, 'comment callout', options);
+			}
+			continue;
+		}
+		// Short standalone label left orphaned between two horizontal dividers after an embed was stripped
+		if (el.tagName === 'P' && isDivider(el.previousElementSibling) && isDivider(el.nextElementSibling) &&
+			countWords(text) <= 6 && !/[.!?:;]$/.test(text) && !el.querySelector('a, img, pre, code')) {
+			drop(el, 'orphaned divider label', options);
+			continue;
+		}
+		if (!RELATED_HEADING_RE.test(text)) continue;
 		let box: Element | null = el.parentElement;
 		while (box && box !== root) {
 			if (hasOtherProse(box, el)) { box = null; break; }
@@ -205,7 +253,7 @@ function removeBoilerplateSections(root: Element, options: ContentPatternOptions
 		const prevText = prev ? cleanText(prev) : '';
 		const prevIsHeading = Boolean(prev && (/^H[1-6]$/.test(prev.tagName) || prev.querySelector('h2, h3, h4')));
 
-		if (words <= 25 && REUSE_NOTICE_RE.test(text)) { drop(el, 'trailing reuse notice', options); continue; }
+		if (words <= 25 && COPYRIGHT_NOTICE_RE.test(text)) { drop(el, 'trailing copyright notice', options); continue; }
 		if (words <= 15 && TRAILING_PROMPT_RE.test(text)) {
 			drop(el, 'trailing prompt', options);
 			if (prev?.tagName === 'HR') { drop(prev, 'trailing prompt divider', options); i--; }
@@ -229,7 +277,7 @@ function removeBoilerplateSections(root: Element, options: ContentPatternOptions
 		if (!p.parentNode || p.closest('#footnotes')) continue;
 		const text = cleanText(p);
 		const words = countWords(text);
-		if (words <= 25 && REUSE_NOTICE_RE.test(text)) drop(p, 'reuse notice', options);
+		if (words <= 25 && COPYRIGHT_NOTICE_RE.test(text)) drop(p, 'copyright notice', options);
 		else if (words <= 30 && SUBSCRIBE_CTA_RE.test(text)) drop(p, 'subscribe CTA', options);
 	}
 }

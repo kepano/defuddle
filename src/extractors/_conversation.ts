@@ -25,7 +25,6 @@ export abstract class ConversationExtractor extends BaseExtractor {
 		// Run Defuddle on our formatted content (skip boilerplate removal on already-extracted turns)
 		const defuddled = new Defuddle(tempDoc, {
 			url: 'about:blank',
-			removePartialSelectors: false,
 			removeLowScoring: false,
 			removeContentPatterns: false,
 		}).parse();

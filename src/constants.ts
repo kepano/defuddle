@@ -56,22 +56,6 @@ export const INLINE_ELEMENTS = new Set([
 	'font'
 ]);
 
-// Content element selectors — elements whose presence indicates real article
-// content rather than navigation, promotional, or decorative material.
-// Used to protect legitimate content from removal by scoring, content pattern
-// detection, and other heuristics.
-export const CONTENT_ELEMENT_SELECTOR = [
-	'math', '[data-mathml]',
-	'.katex', '.katex-mathml', '.katex-display',
-	'.MathJax', '.MathJax_Display', '.MathJax_SVG',
-	'mjx-container',
-	'pre', 'code',
-	'table',
-	'img', 'picture', 'video',
-	'blockquote',
-	'figure',
-].join(', ');
-
 // Selectors to be removed
 const HIDDEN_EXACT_SKIP_SELECTORS = [
 	'[hidden]',
@@ -82,8 +66,7 @@ const HIDDEN_EXACT_SKIP_SELECTORS = [
 
 // Paywall sites (e.g. Future PLC) mark gated paragraphs with
 // aria-hidden="true" + class="paywall". Preserve those so the
-// article text isn't stripped, which would trigger a low-word-count
-// retry with partial selectors disabled.
+// article text isn't stripped.
 const HIDDEN_EXACT_SELECTORS = HIDDEN_EXACT_SKIP_SELECTORS.map(s =>
 	s === '[aria-hidden="true"]' ? '[aria-hidden="true"]:not([class*="math"]):not(svg):not([class*="paywall"])' : s
 );
@@ -101,8 +84,8 @@ export const EXACT_SELECTORS = [
 	'link',
 	'template',
 
-	// empty media elements (src set by JS at runtime, not in raw HTML)
-	'audio:not([src]):not(:has(source))',
+	// empty or invisible media elements (audio without controls is hidden per HTML spec)
+	'audio:not([controls])',
 	'video:not([src]):not(:has(source))',
 
 	// JW Player embeds (removes entire player including controls, shortcuts, overlays)
@@ -112,17 +95,13 @@ export const EXACT_SELECTORS = [
 	'.ad',
 	'[class^="ad-" i]',
 	'[class$="-ad" i]:not([class~="with-ad" i])', // mixed article/ad wrappers (Puck)
-	'[data-ad-wrapper]',
 	'[id^="ad-" i]',
 	'[id$="-ad" i]',
 	'[role="banner" i]',
 	'[alt*="advert" i]',
 	'.promo',
-	'.Promo',
-	'#barrier-page', // ft.com
 	'.alert',
 	'[rel="sponsored" i]',
-	'[href*="source=promotion" i]',
 
 	// comments
 	'[id="comments" i]',
@@ -130,7 +109,6 @@ export const EXACT_SELECTORS = [
 	'.comments',
 	'.comment-list',
 	'.comments-section',
-	'.top-comment',
 	'[class*="comments-container" i]',
 
 	// cover images
@@ -139,7 +117,6 @@ export const EXACT_SELECTORS = [
 
 	// breadcrumbs & jump controls
 	'ads-breadcrumbs',
-	'.bcrumb',
 	'.breadcrumb',
 	'.breadcrumbs',
 	'.jumpto',
@@ -147,7 +124,6 @@ export const EXACT_SELECTORS = [
 	// header, nav
 	'header',
 	'.header',
-	'.mod-header',
 	'#header',
 	'#Header',
 	'#banner',
@@ -170,7 +146,6 @@ export const EXACT_SELECTORS = [
 	'.about-author',
 	'[class$="_bio"]',
 	'#categories',
-	'.contributor',
 	'.date',
 	'#date',
 	'.entry-meta',
@@ -181,19 +156,11 @@ export const EXACT_SELECTORS = [
 	'.headline',
 	'#headline',
 	'#title',
-	'#Title',
-	'#page-title',
 	'.page-title',
-	'h1[class*="__title" i]',
-	'#articleTag',
 	'[href*="/author/"]',
-	'[href*="/author?"]',
-	'[href$="/author"]',
 	'a[href*="copyright.com"]',
 	'a[href*="google.com/preferences"]',
 	'[href="#top"]',
-	'[href="#Top"]',
-	'[href="#page-header"]',
 	'[href="#content"]',
 	'[href="#site-content"]',
 	'[href="#main-content"]',
@@ -202,14 +169,11 @@ export const EXACT_SELECTORS = [
 
 	// table of contents
 	'.toc',
-	'.Toc',
 	'#toc',
 	'[href*="#toc"]',
 
 	// footer
 	'footer',
-
-	'ignore',
 
 	// inputs, forms, elements
 	'.aside',
@@ -221,14 +185,11 @@ export const EXACT_SELECTORS = [
 	'fieldset',
 	'form',
 	'input:not([type="checkbox"])',
-	// UI toggle checkboxes (sidebar/menu/nav/drawer/hamburger patterns).
+	// UI toggle checkboxes (sidebar/menu/nav/hamburger patterns).
 	// Markdown task list checkboxes use class="task-list-item-checkbox", so
 	// none of these patterns affect them.
 	'input[type="checkbox"][class*="sidebar" i]',
 	'input[type="checkbox"][id*="sidebar" i]',
-	'input[type="checkbox"][class*="drawer" i]',
-	'input[type="checkbox"][id*="drawer" i]',
-	'input[type="checkbox"][class*="hamburger" i]',
 	'input[type="checkbox"][id*="hamburger" i]',
 	'input[type="checkbox"][class*="toggle" i]',
 	'input[type="checkbox"][id*="toggle" i]',
@@ -248,12 +209,7 @@ export const EXACT_SELECTORS = [
 	// step handles inline style detection with a proper regex.
 
 	// iframes
-	'instaread-player',
 	'iframe:not([src])',
-	'iframe[src*="blink.net"]',
-	'iframe[src*="giscus.app"]',
-	'iframe[src*="tinypass.com"]',
-	'iframe[src*="trinitymedia.ai"]',
 
 	// logos
 	'[class="logo" i]',
@@ -262,7 +218,6 @@ export const EXACT_SELECTORS = [
 
 	// newsletter
 	'#newsletter',
-	'#Newsletter',
 	'.subscribe',
 
 	// Substack inline clutter
@@ -271,40 +226,30 @@ export const EXACT_SELECTORS = [
 	'[data-component-name="SubscribeWidgetToDOM"]',
 	'[class*="digestPostEmbed"]', // class has hash suffix in browser-rendered DOM
 	'[aria-label="Voiceover player"]', // sits outside the post body on custom domains
-	'audio[data-testid="audio-element"]',
 
 	// hidden for print / non-content
 	'.noprint',
 	'.nocontent',
 	'[data-print-layout="hide" i]',
-	'[data-block="donotprint" i]',
 
 	// footnotes, citations, wiki chrome
-	'[class*="clickable-icon" i]',
-	'li span[class*="ltx_tag" i][class*="ltx_tag_item" i]',
 	'span.ltx_tag_bibitem',
 	'.mw-editsection',
 	'.mw-cite-backlink',
 	'a[href^="#"][class*="anchor" i]',
 	'a[href^="#"][class*="ref" i]:not(.ltx_ref):not(.footnote-backref):not(.reference)',
 
-	// link lists
-	'[data-container*="most-viewed" i]',
-
 	// sidebar
 	'.sidebar',
-	'.Sidebar',
 	'#sidebar',
 	'#Sidebar',
 	'#side-bar',
 	'#secondary',
-	'#sitesub',
 
 	// sitemap
 	'[href*="/sitemap/sitemap.xml"]', // Medium.com
 
 	// skip links
-	'[data-link-name*="skip" i]',
 	'[aria-label*="skip" i]',
 
 	// social
@@ -319,21 +264,11 @@ export const EXACT_SELECTORS = [
 	'svg[data-icon]',
 
 	// other
-	'[data-testid="load-more-posts"] + div', // NY Times lazy loader
 	'.copyright',
 	'#copyright',
-	'.licensebox',
-	'#page-info',
-	'#rss',
-	'#feed',
 	'.gutter',
-	'#primaryaudio', // NPR
-	'#NYT_ABOVE_MAIN_CONTENT_REGION',
-	'[data-testid="photoviewer-children-figure"] > span', // NY Times
 	'table.infobox',
-	'[data-optimizely="related-articles-section" i]', // The Economist
 	'[data-orientation="vertical"]',
-	'.gh-header-sticky', // GitHub
 	'[data-testid="issue-metadata-sticky"]', // GitHub
 ];
 

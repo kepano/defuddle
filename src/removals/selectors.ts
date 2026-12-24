@@ -102,14 +102,10 @@ function shouldKeepElement(
 export function removeBySelector(
 	root: Document | Element,
 	debug: boolean,
-	removeExact: boolean = true,
 	mainContent?: Element | null,
 	debugRemovals?: DebugRemoval[],
-	skipHiddenExactSelectors: boolean = false,
-	guardWordLoss: boolean = false
+	skipHiddenExactSelectors: boolean = false
 ): void {
-	if (!removeExact) return;
-
 	const startTime = Date.now();
 	const elementsToRemove = new Set<Element>();
 
@@ -144,24 +140,24 @@ export function removeBySelector(
 
 	const mainWords = mainContent && elementsToRemove.size > 0 ? countContentWords(mainContent) : 0;
 
-	// Filter out protected elements before estimating word loss or mutating the DOM
+	// Filter out protected elements before mutating the DOM
+	const protectedCommentContainers: Element[] = [];
 	for (const el of elementsToRemove) {
 		if (shouldKeepElement(el, mainContent, mainWords, skipHiddenExactSelectors)) {
 			elementsToRemove.delete(el);
+			if (el.classList?.contains('comments')) {
+				protectedCommentContainers.push(el);
+			}
 		}
 	}
 
-	if (guardWordLoss && mainContent && elementsToRemove.size > 0) {
-		const wordsBefore = countWords(mainContent.textContent || '');
-		let droppedWords = 0;
+	// Keep nested comment lists when an enclosing .comments container holds main forum content
+	if (protectedCommentContainers.length > 0) {
 		for (const el of elementsToRemove) {
-			if (el.tagName === 'BUTTON' && el.closest('p, li, td, th, span, h1, h2, h3, h4, h5, h6')) continue;
-			let anc = el.parentElement;
-			while (anc && anc !== mainContent && !elementsToRemove.has(anc)) anc = anc.parentElement;
-			if (!anc || anc === mainContent) droppedWords += countWords(el.textContent || '');
+			if (el.classList?.contains('comments') && protectedCommentContainers.some(c => c.contains(el))) {
+				elementsToRemove.delete(el);
+			}
 		}
-		const remaining = Math.max(0, wordsBefore - droppedWords);
-		if (remaining < 200 && wordsBefore > remaining * 2) return;
 	}
 
 	// Remove all collected elements in a single pass

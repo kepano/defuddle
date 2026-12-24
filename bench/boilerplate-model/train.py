@@ -33,7 +33,7 @@ import lightgbm as lgb
 import numpy as np
 
 MAGIC = 0x424D4644  # 'DFMB' little-endian
-MODEL_VERSION = 1
+MODEL_VERSION = 2
 
 META_COLS = (
     'page_id',
@@ -230,36 +230,61 @@ def export_booster_trees(booster):
 
 def encode_dfmb(trees, num_features, threshold):
     num_trees = len(trees)
-    node_counts = bytearray(num_trees)
-    leaf_counts = bytearray(num_trees)
+    topo_bits = []
     feat_bytes = bytearray()
-    left_bytes = bytearray()
-    right_bytes = bytearray()
     thresh_vals = []
-    leaf_vals = []
+    raw_leaves = []
 
-    for k, tr in enumerate(trees):
-        nc = len(tr['f'])
-        lc = len(tr['v'])
-        if nc > 255 or lc > 255:
-            raise ValueError(f'Tree {k} exceeds uint8 node/leaf count')
-        node_counts[k] = nc
-        leaf_counts[k] = lc
-        for x in tr['f']:
-            feat_bytes.append(x & 0xFF)
-        for x in tr['l']:
-            left_bytes.append(x & 0xFF)
-        for x in tr['r']:
-            right_bytes.append(x & 0xFF)
-        thresh_vals.extend(tr['t'])
-        leaf_vals.extend(tr['v'])
+    for tr in trees:
+        f_arr, t_arr, l_arr, r_arr, v_arr = tr['f'], tr['t'], tr['l'], tr['r'], tr['v']
+        if not f_arr:
+            topo_bits.append(0)
+            raw_leaves.append(v_arr[0])
+            continue
+
+        def ser(node):
+            if node < 0:
+                topo_bits.append(0)
+                raw_leaves.append(v_arr[-1 - node])
+            else:
+                topo_bits.append(1)
+                feat_bytes.append(f_arr[node] & 0xFF)
+                thresh_vals.append(t_arr[node])
+                ser(l_arr[node])
+                ser(r_arr[node])
+
+        ser(0)
+
+    # Center tree 0's bias into base_score so all residual leaves quantize tightly in int8
+    t0_leaves = len(trees[0]['v']) if trees else 0
+    base_score = sum(raw_leaves[:t0_leaves]) / t0_leaves if t0_leaves else 0.0
+    centered = [v - base_score if i < t0_leaves else v for i, v in enumerate(raw_leaves)]
+    max_abs = max((abs(v) for v in centered), default=0.0)
+    leaf_scale = (max_abs / 127.0) if max_abs > 0.0 else 1.0
+    leaf_q = [max(-127, min(127, round(v / leaf_scale))) for v in centered]
+
+    topo_bytes = bytearray((len(topo_bits) + 7) // 8)
+    for i, bit in enumerate(topo_bits):
+        if bit:
+            topo_bytes[i >> 3] |= 1 << (i & 7)
+
+    if num_features > 64:
+        raise ValueError(f'DFMB v2 6-bit feature packing supports at most 64 features (got {num_features})')
+    feat_packed = bytearray((len(feat_bytes) * 6 + 7) // 8)
+    for i, f_val in enumerate(feat_bytes):
+        bp = i * 6
+        bi = bp >> 3
+        sh = bp & 7
+        feat_packed[bi] |= (f_val << sh) & 0xFF
+        if sh > 2:
+            feat_packed[bi + 1] |= f_val >> (8 - sh)
 
     total_nodes = len(thresh_vals)
-    total_leaves = len(leaf_vals)
+    total_leaves = len(leaf_q)
 
     buf = bytearray()
     buf += struct.pack(
-        '<IBBHHH f II'.replace(' ', ''),
+        '<IBBHHHfffHH',
         MAGIC,
         MODEL_VERSION,
         0,
@@ -267,58 +292,97 @@ def encode_dfmb(trees, num_features, threshold):
         num_features,
         0,
         float(threshold),
+        float(base_score),
+        float(leaf_scale),
         total_nodes,
         total_leaves,
     )
-    buf += node_counts
-    buf += leaf_counts
-    buf += feat_bytes
-    buf += left_bytes
-    buf += right_bytes
-    rem = len(buf) & 3
-    if rem:
-        buf += bytes(4 - rem)
+    buf += topo_bytes
+    buf += feat_packed
     if total_nodes:
-        buf += struct.pack(f'<{total_nodes}f', *thresh_vals)
+        buf += struct.pack(f'<{total_nodes}e', *thresh_vals)
     if total_leaves:
-        buf += struct.pack(f'<{total_leaves}f', *leaf_vals)
+        buf += struct.pack(f'<{total_leaves}b', *leaf_q)
     return bytes(buf)
 
 
 def decode_dfmb(data):
-    magic, version, _flags, num_trees, num_features, _res, threshold, total_nodes, total_leaves = struct.unpack_from(
-        '<IBBHHHfII', data, 0
-    )
+    (
+        magic,
+        version,
+        _flags,
+        num_trees,
+        num_features,
+        _res,
+        threshold,
+        base_score,
+        leaf_scale,
+        total_nodes,
+        total_leaves,
+    ) = struct.unpack_from('<IBBHHHfffHH', data, 0)
     assert magic == MAGIC, f'Bad magic: {magic:#x}'
     assert version == MODEL_VERSION, f'Bad version: {version}'
-    off = 24
-    node_counts = list(data[off : off + num_trees])
-    off += num_trees
-    leaf_counts = list(data[off : off + num_trees])
-    off += num_trees
-    feat = np.frombuffer(data, dtype=np.uint8, count=total_nodes, offset=off)
-    off += total_nodes
-    left = np.frombuffer(data, dtype=np.int8, count=total_nodes, offset=off)
-    off += total_nodes
-    right = np.frombuffer(data, dtype=np.int8, count=total_nodes, offset=off)
-    off += total_nodes
-    rem = off & 3
-    if rem:
-        off += 4 - rem
-    thresh = np.frombuffer(data, dtype='<f4', count=total_nodes, offset=off)
-    off += total_nodes * 4
-    leaf = np.frombuffer(data, dtype='<f4', count=total_leaves, offset=off)
-    off += total_leaves * 4
-    assert off == len(data), f'Trailing bytes: {off} != {len(data)}'
+    off = 28
+    topo_off = off
+    off += (total_nodes + total_leaves + 7) // 8
 
     node_offsets = np.zeros(num_trees + 1, dtype=np.int32)
     leaf_offsets = np.zeros(num_trees + 1, dtype=np.int32)
-    np.cumsum(node_counts, out=node_offsets[1:])
-    np.cumsum(leaf_counts, out=leaf_offsets[1:])
+    left = np.zeros(total_nodes, dtype=np.int8)
+    right = np.zeros(total_nodes, dtype=np.int8)
+    bit_pos = 0
+    n_sum = 0
+    l_sum = 0
+
+    for k in range(num_trees):
+        node_offsets[k] = n_sum
+        leaf_offsets[k] = l_sum
+        local_n = 0
+        local_l = 0
+
+        def build():
+            nonlocal bit_pos, local_n, local_l
+            bit = (data[topo_off + (bit_pos >> 3)] >> (bit_pos & 7)) & 1
+            bit_pos += 1
+            if bit == 0:
+                idx = -1 - local_l
+                local_l += 1
+                return idx
+            idx = local_n
+            local_n += 1
+            left[n_sum + idx] = build()
+            right[n_sum + idx] = build()
+            return idx
+
+        build()
+        n_sum += local_n
+        l_sum += local_l
+
+    node_offsets[num_trees] = n_sum
+    leaf_offsets[num_trees] = l_sum
+
+    feat = np.empty(total_nodes, dtype=np.uint8)
+    feat_bytes_len = (total_nodes * 6 + 7) // 8
+    for i in range(total_nodes):
+        bp = i * 6
+        bi = off + (bp >> 3)
+        sh = bp & 7
+        lo = data[bi] >> sh
+        hi = (data[bi + 1] << (8 - sh)) if sh > 2 else 0
+        feat[i] = (lo | hi) & 63
+    off += feat_bytes_len
+    thresh = np.frombuffer(data, dtype='<f2', count=total_nodes, offset=off).astype(np.float32)
+    off += total_nodes * 2
+    leaf_q = np.frombuffer(data, dtype=np.int8, count=total_leaves, offset=off)
+    leaf = (leaf_q.astype(np.float32)) * float(leaf_scale)
+    off += total_leaves
+    assert off == len(data), f'Trailing bytes: {off} != {len(data)}'
+
     return {
         'num_trees': num_trees,
         'num_features': num_features,
         'threshold': threshold,
+        'base_score': base_score,
         'node_offsets': node_offsets,
         'leaf_offsets': leaf_offsets,
         'feat': feat,
@@ -332,7 +396,7 @@ def decode_dfmb(data):
 def eval_decoded_dfmb(model, X):
     X32 = np.ascontiguousarray(X, dtype=np.float32)
     n = X32.shape[0]
-    margins = np.zeros(n, dtype=np.float64)
+    margins = np.full(n, float(model['base_score']), dtype=np.float64)
     num_trees = model['num_trees']
     node_offsets = model['node_offsets']
     leaf_offsets = model['leaf_offsets']
@@ -503,24 +567,30 @@ def main():
     )
     trees, best_iter = export_booster_trees(booster)
 
-    # Encode to DFMB binary (temporary threshold 0.5) and verify exact Float32 parity
+    # Encode to DFMB v2 binary (temporary threshold 0.5) and verify quantized parity
     tmp_bin = encode_dfmb(trees, len(feature_names), 0.5)
     decoded = decode_dfmb(tmp_bin)
 
     valid_scores = {}
+    diff_sum = 0.0
+    diff_count = 0
     max_diff = 0.0
     for p in valid_pages:
         lgb_p = booster.predict(p['features'], num_iteration=best_iter)
         dfmb_p = eval_decoded_dfmb(decoded, p['features'])
         if len(lgb_p):
-            d = float(np.max(np.abs(lgb_p - dfmb_p)))
+            diffs = np.abs(lgb_p - dfmb_p)
+            diff_sum += float(np.sum(diffs))
+            diff_count += len(diffs)
+            d = float(np.max(diffs))
             if d > max_diff:
                 max_diff = d
         valid_scores[p['id']] = dfmb_p
 
-    print(f'DFMB binary roundtrip self-check max abs diff vs LightGBM: {max_diff:.2e}')
-    if max_diff > 1e-4:
-        raise RuntimeError(f'DFMB binary predictions diverged from LightGBM (max_diff={max_diff:.2e})')
+    mean_diff = diff_sum / max(1, diff_count)
+    print(f'DFMB v2 roundtrip self-check vs LightGBM: mean={mean_diff:.2e}, max={max_diff:.2e}')
+    if mean_diff > 5e-3:
+        raise RuntimeError(f'DFMB v2 binary predictions diverged from LightGBM (mean_diff={mean_diff:.2e})')
 
     # Sweep threshold on WCXB valid using exact top-down tree pruning
     with open_maybe_gz(eval_path) as f:
