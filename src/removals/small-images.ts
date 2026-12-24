@@ -3,10 +3,36 @@ import { getClassName } from '../utils/dom';
 import { isBase64Placeholder } from '../elements/images';
 import { LOOKS_LIKE_LATEX_RE } from '../elements/math.base';
 
-const STYLE_WIDTH_PATTERN = /width\s*:\s*(\d+)/;
-const STYLE_HEIGHT_PATTERN = /height\s*:\s*(\d+)/;
+const STYLE_WIDTH_PATTERN = /(?:^|;)\s*width\s*:\s*(\d+(?:\.\d+)?)\s*(?:px)?(?:\s*!important)?\s*(?:;|$)/i;
+const STYLE_HEIGHT_PATTERN = /(?:^|;)\s*height\s*:\s*(\d+(?:\.\d+)?)\s*(?:px)?(?:\s*!important)?\s*(?:;|$)/i;
 // Matches width hints in CDN image URLs: ?w=48, &width=48, /w:48/, /width:48/
 const URL_WIDTH_PATTERN = /(?:width[=:/]|[/,?&]w[_:=])(\d+)/;
+
+function parsePixelDimension(value: string | null): number {
+	if (!value) return 0;
+	const match = value.trim().match(/^(\d+(?:\.\d+)?)\s*(?:px)?$/i);
+	return match ? parseFloat(match[1]) : 0;
+}
+
+function hasAlternativeImageSource(element: Element): boolean {
+	return Boolean(
+		element.getAttribute('srcset') ||
+		element.getAttribute('data-src') ||
+		element.getAttribute('data-srcset') ||
+		element.getAttribute('data-lazy-src') ||
+		element.getAttribute('data-lazy-srcset') ||
+		element.getAttribute('data-original') ||
+		element.getAttribute('data-image-loader')
+	);
+}
+
+function isUnloadedImage(element: Element): boolean {
+	if (element.tagName.toLowerCase() !== 'img') return false;
+	const img = element as HTMLImageElement;
+	if (!img.complete || img.naturalWidth === 0) return true;
+	const src = element.getAttribute('src') || '';
+	return hasAlternativeImageSource(element) && (!src || isBase64Placeholder(src) || src.startsWith('data:image/svg+xml'));
+}
 
 export function getElementIdentifier(element: Element): string | null {
 	// Try to create a unique identifier using various attributes
@@ -46,8 +72,8 @@ export function findSmallImages(doc: Document, debug: boolean): Set<string> {
 	const isBrowser = typeof window !== 'undefined' && defaultView === window;
 
 	for (const element of elements) {
-		const attrWidth = parseInt(element.getAttribute('width') || '0');
-		const attrHeight = parseInt(element.getAttribute('height') || '0');
+		const attrWidth = parsePixelDimension(element.getAttribute('width'));
+		const attrHeight = parsePixelDimension(element.getAttribute('height'));
 
 		// For SVGs, use viewBox dimensions as fallback when no explicit width/height
 		let viewBoxWidth = 0, viewBoxHeight = 0;
@@ -64,16 +90,17 @@ export function findSmallImages(doc: Document, debug: boolean): Set<string> {
 
 		// Check inline style dimensions
 		const style = element.getAttribute('style') || '';
-		const styleWidth = parseInt(style.match(STYLE_WIDTH_PATTERN)?.[1] || '0');
-		const styleHeight = parseInt(style.match(STYLE_HEIGHT_PATTERN)?.[1] || '0');
+		const styleWidth = parseFloat(style.match(STYLE_WIDTH_PATTERN)?.[1] || '0');
+		const styleHeight = parseFloat(style.match(STYLE_HEIGHT_PATTERN)?.[1] || '0');
 
-		// Use getComputedStyle and getBoundingClientRect only in browser
+		// Use getComputedStyle and getBoundingClientRect only in browser,
+		// and skip unloaded images whose rendered box doesn't reflect the image size
 		let computedWidth = 0, computedHeight = 0;
-		if (isBrowser) {
+		if (isBrowser && !isUnloadedImage(element)) {
 			try {
 				const cs = defaultView!.getComputedStyle(element);
-				computedWidth = parseInt(cs.width) || 0;
-				computedHeight = parseInt(cs.height) || 0;
+				computedWidth = parsePixelDimension(cs.width);
+				computedHeight = parsePixelDimension(cs.height);
 			} catch (e) {}
 			try {
 				const rect = element.getBoundingClientRect();
@@ -134,12 +161,7 @@ export function removeSmallImages(doc: Document, smallImages: Set<string>, debug
 			// where JS never ran to inject the real URL)
 			if (tag === 'img') {
 				const src = element.getAttribute('src') || '';
-				const hasAltSrc =
-					element.getAttribute('srcset') ||
-					element.getAttribute('data-src') ||
-					element.getAttribute('data-srcset') ||
-					element.getAttribute('data-lazy-src') ||
-					element.getAttribute('data-original');
+				const hasAltSrc = hasAlternativeImageSource(element);
 				if (!src && !hasAltSrc) {
 					element.remove();
 					removedCount++;

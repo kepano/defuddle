@@ -133,7 +133,7 @@ export const imageRules = [
 					if (richTextP) {
 						transferContent(richTextP, figcaption);
 					} else {
-						figcaption.textContent = captionText;
+						transferContent(figcaptionEl, figcaption);
 					}
 					figure.appendChild(figcaption);
 				}
@@ -450,18 +450,6 @@ function findCaption(element: Element): Element | null {
 				foundCaptions.add(textContent);
 				return captionEl;
 			}
-		}
-	}
-	
-	// Check for alt attribute on image
-	const imgElement = element.querySelector('img');
-	if (imgElement && imgElement.hasAttribute('alt')) {
-		const altText = imgElement.getAttribute('alt');
-		if (altText && altText.trim().length > 0) {
-			// Create a new element for the alt text
-			const captionEl = element.ownerDocument.createElement('div');
-			captionEl.textContent = altText;
-			return captionEl;
 		}
 	}
 	

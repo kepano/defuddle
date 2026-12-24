@@ -1,0 +1,19 @@
+<!-- {"url":"https://example.com/articles/lazy-unloaded-images"} -->
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Lazy Loaded Images</title>
+</head>
+<body>
+	<article>
+		<h1>Lazy Loaded Images</h1>
+		<p>Images that are lazy-loaded or only declare one dimension should not be discarded as tiny icons unless both axes are known to be small.</p>
+		<p><img src="https://example.com/images/banner.jpg" loading="lazy" width="800" height="24" alt="Section divider banner"></p>
+		<p><img src="https://example.com/images/lazy-height.jpg" loading="lazy" style="height: 20px" alt="Lazy image with only height"></p>
+		<p><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-src="https://example.com/images/lazy-real.jpg" loading="lazy" alt="Lazy photo with data-src"></p>
+		<p><img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-image-loader="https://example.com/images/loader-real.jpg" alt="Lazy photo with data-image-loader"></p>
+		<p>A genuinely small icon with both dimensions under 33 pixels is still removed: <img src="https://example.com/icons/tiny.png" width="16" height="16" alt="Tiny icon">.</p>
+	</article>
+</body>
+</html>

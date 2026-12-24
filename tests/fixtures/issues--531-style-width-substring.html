@@ -1,0 +1,21 @@
+<!-- {"url":"https://example.com/articles/style-width-substring"} -->
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Inline Style Width Properties</title>
+</head>
+<body>
+	<article>
+		<h1>Inline Style Width Properties</h1>
+		<p>CSS properties whose names end in width, such as stroke-width and border-width, do not specify the size of an image or SVG graphic.</p>
+		<svg viewBox="0 0 600 400" style="stroke-width: 2px; fill: none" xmlns="http://www.w3.org/2000/svg">
+			<rect x="20" y="20" width="560" height="360" stroke="#333"></rect>
+			<text x="300" y="200" text-anchor="middle" fill="#333">Pipeline diagram</text>
+		</svg>
+		<p>A photograph with a thin border should also remain in the extracted article.</p>
+		<p><img src="https://example.com/images/architecture.png" alt="System architecture" style="border-width: 1px; border-style: solid"></p>
+		<p>Both graphics are full-size content illustrations rather than small decorative icons.</p>
+	</article>
+</body>
+</html>

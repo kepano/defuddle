@@ -1,0 +1,23 @@
+<!-- {"url":"https://example.com/articles/no-caption-from-alt"} -->
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Figures Without Captions</title>
+</head>
+<body>
+	<article>
+		<h1>Figures Without Captions</h1>
+		<p>Images with descriptive alternative text should keep their alt attribute without inventing a duplicate visible figure caption.</p>
+		<figure>
+			<img src="https://example.com/images/chart.png" alt="Quarterly latency measurements across three regions">
+		</figure>
+		<p><span><img src="https://example.com/images/diagram.png" alt="Overview of the request routing pipeline"></span></p>
+		<p>When a page does include an explicit caption element, that caption is still preserved as expected.</p>
+		<figure>
+			<img src="https://example.com/images/photo.jpg" alt="Bridge at dusk">
+			<figcaption>The pedestrian bridge shortly after sunset.</figcaption>
+		</figure>
+	</article>
+</body>
+</html>
