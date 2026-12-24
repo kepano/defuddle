@@ -65,12 +65,12 @@ describe('explicit lazy image sources', () => {
 	test('ignores computed box of unloaded lazy images in browser mode (#592)', () => {
 		const doc = parseDocument('<html><body><img loading="lazy" src="https://example.com/unloaded.jpg"><img src="https://example.com/loaded-icon.png"></body></html>', url);
 		const [unloaded, loadedIcon] = Array.from(doc.querySelectorAll('img')) as any[];
-		unloaded.complete = false;
-		unloaded.naturalWidth = 0;
-		unloaded.getBoundingClientRect = () => ({ width: 16, height: 16 });
-		loadedIcon.complete = true;
-		loadedIcon.naturalWidth = 16;
-		loadedIcon.getBoundingClientRect = () => ({ width: 16, height: 16 });
+		Object.defineProperty(unloaded, 'complete', { value: false, configurable: true });
+		Object.defineProperty(unloaded, 'naturalWidth', { value: 0, configurable: true });
+		Object.defineProperty(unloaded, 'getBoundingClientRect', { value: () => ({ width: 16, height: 16 }), configurable: true });
+		Object.defineProperty(loadedIcon, 'complete', { value: true, configurable: true });
+		Object.defineProperty(loadedIcon, 'naturalWidth', { value: 16, configurable: true });
+		Object.defineProperty(loadedIcon, 'getBoundingClientRect', { value: () => ({ width: 16, height: 16 }), configurable: true });
 
 		const fakeWindow = { getComputedStyle: () => ({ width: '16px', height: '16px' }) };
 		const prevWindow = (globalThis as any).window;
