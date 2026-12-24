@@ -99,6 +99,7 @@ export const EXACT_SELECTORS = [
 	'style',
 	'meta',
 	'link',
+	'template',
 
 	// empty media elements (src set by JS at runtime, not in raw HTML)
 	'audio:not([src]):not(:has(source))',
@@ -126,17 +127,27 @@ export const EXACT_SELECTORS = [
 	// comments
 	'[id="comments" i]',
 	'[id="comment" i]',
+	'.comments',
+	'.comment-list',
+	'.comments-section',
+	'.top-comment',
+	'[class*="comments-container" i]',
 
 	// cover images
 	'div[class*="cover-"]',
 	'div[id*="cover-"]',
 
-	// breadcrumbs (custom web component tag)
+	// breadcrumbs & jump controls
 	'ads-breadcrumbs',
+	'.bcrumb',
+	'.breadcrumb',
+	'.breadcrumbs',
+	'.jumpto',
 
 	// header, nav
 	'header',
 	'.header',
+	'.mod-header',
 	'#header',
 	'#Header',
 	'#banner',
@@ -156,6 +167,7 @@ export const EXACT_SELECTORS = [
 	// metadata
 	'.author',
 	'.Author',
+	'.about-author',
 	'[class$="_bio"]',
 	'#categories',
 	'.contributor',
@@ -170,6 +182,9 @@ export const EXACT_SELECTORS = [
 	'#headline',
 	'#title',
 	'#Title',
+	'#page-title',
+	'.page-title',
+	'h1[class*="__title" i]',
 	'#articleTag',
 	'[href*="/author/"]',
 	'[href*="/author?"]',
@@ -256,15 +271,20 @@ export const EXACT_SELECTORS = [
 	'[data-component-name="SubscribeWidgetToDOM"]',
 	'[class*="digestPostEmbed"]', // class has hash suffix in browser-rendered DOM
 	'[aria-label="Voiceover player"]', // sits outside the post body on custom domains
+	'audio[data-testid="audio-element"]',
 
-	// hidden for print
+	// hidden for print / non-content
 	'.noprint',
+	'.nocontent',
 	'[data-print-layout="hide" i]',
 	'[data-block="donotprint" i]',
 
-	// footnotes, citations
+	// footnotes, citations, wiki chrome
 	'[class*="clickable-icon" i]',
 	'li span[class*="ltx_tag" i][class*="ltx_tag_item" i]',
+	'span.ltx_tag_bibitem',
+	'.mw-editsection',
+	'.mw-cite-backlink',
 	'a[href^="#"][class*="anchor" i]',
 	'a[href^="#"][class*="ref" i]:not(.ltx_ref):not(.footnote-backref):not(.reference)',
 
@@ -289,6 +309,7 @@ export const EXACT_SELECTORS = [
 
 	// social
 	'[title^="Share on" i]',
+	'.social-share',
 
 	// dismiss/close buttons
 	'[aria-label="Dismiss" i]',

@@ -17,6 +17,7 @@ import { ContentScorer, ContentScore } from './removals/scoring';
 import { findSmallImages, removeSmallImages } from './removals/small-images';
 import { removeHiddenElements } from './removals/hidden';
 import { removeBySelector } from './removals/selectors';
+import { removeByContentPattern } from './removals/content-patterns';
 import { removeBoilerplate, isBoilerplateModelEnabled } from './removals/boilerplate-model';
 import { removeMetadataBlock } from './removals/metadata-block';
 import { getComputedStyle, countWords } from './utils';
@@ -1040,9 +1041,21 @@ export class Defuddle {
 			const wordsPostExact = countWords(mainContent.textContent || '');
 			const debugCountPostExact = debugRemovals.length;
 			const postExactSnap = !this._pipelineExtractor && wordsPostExact > 0 &&
-				runBoilerplateModel && isBoilerplateModelEnabled()
+				(options.removeContentPatterns || (runBoilerplateModel && isBoilerplateModelEnabled()))
 				? mainContent.cloneNode(true) as Element
 				: null;
+
+			profileStep('removeContentPatterns', () => {
+				if (options.removeContentPatterns) {
+					removeByContentPattern(mainContent!, {
+						url: url || '',
+						title: metadata.title || '',
+						description: metadata.description || '',
+						debug: this.debug,
+						debugRemovals,
+					});
+				}
+			});
 
 			profileStep('removeBoilerplate', () => {
 				if (runBoilerplateModel) {

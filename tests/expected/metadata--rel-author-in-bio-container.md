@@ -7,6 +7,10 @@
 }
 ```
 
+*A short abstract paragraph that summarizes the article for readers.*
+
+---
+
 The body of the article goes here. It is deliberately long enough to survive scoring-based removals, and contains multiple paragraphs of meaningful prose so that the content extractor keeps this section as the main content of the page.
 
 Another paragraph follows to reinforce the main content. Distributed systems thinking has become a core skill for modern software engineering, and this article explores a handful of principles that experienced practitioners reach for every day.

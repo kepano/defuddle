@@ -2,6 +2,24 @@ import { DebugRemoval } from '../types';
 import { textPreview, logDebug } from '../utils';
 import { hasResponsiveShowClass } from '../utils/dom';
 
+const SR_ONLY_TOKENS = new Set(['sr-only', 'visually-hidden', 'screen-reader-text', 'screen-reader-only']);
+
+function isSrOnlyOnlyLinkLabel(el: Element): boolean {
+	const link = el.closest('a');
+	if (!link) return false;
+	const hasVisible = (node: Node): boolean => {
+		if (node === el) return false;
+		if (node.nodeType === 3) return Boolean((node.nodeValue || '').trim());
+		if (node.nodeType !== 1) return false;
+		const child = node as Element;
+		if (child.getAttribute('aria-hidden') === 'true') return false;
+		const cls = child.getAttribute('class') || '';
+		if (cls && cls.split(/\s+/).some(t => SR_ONLY_TOKENS.has(t))) return false;
+		return Array.from(child.childNodes).some(hasVisible);
+	};
+	return !hasVisible(link);
+}
+
 export function removeHiddenElements(root: Document | Element, debug: boolean, debugRemovals?: DebugRemoval[]) {
 	let count = 0;
 	const elementsToRemove = new Map<Element, string>();
@@ -69,8 +87,9 @@ export function removeHiddenElements(root: Document | Element, debug: boolean, d
 				const isExact = token === 'hidden' || token === 'invisible';
 				const isVariant = !token.includes('[') &&
 					(token.endsWith(':hidden') || token.endsWith(':invisible'));
+				const isSrOnly = SR_ONLY_TOKENS.has(token) && Boolean(element.closest('a')) && !isSrOnlyOnlyLinkLabel(element);
 
-				if (isExact || isVariant) {
+				if (isExact || isVariant || isSrOnly) {
 					elementsToRemove.set(element, `class:${token}`);
 					count++;
 					break;

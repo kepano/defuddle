@@ -88,6 +88,7 @@ export interface BoilerplateBlock {
 	parentIndex: number;
 	isLeaf: boolean;
 	protected: boolean;
+	protectDescendants?: boolean;
 	words: number;
 	imgCount: number;
 	features: Float32Array;
@@ -117,6 +118,8 @@ const CANDIDATE_BLOCK_TAGS = new Set([
 const LANDMARK_TAGS = new Set(['ASIDE', 'NAV', 'HEADER', 'FOOTER']);
 const LANDMARK_ROLES = new Set(['complementary', 'navigation', 'banner', 'contentinfo']);
 const MATH_CLASSES = ['katex', 'MathJax', 'MathJax_Display', 'MathJax_SVG'];
+const CLUTTER_TOKEN_MASK = 0xff; // bits 0..7: ad, nav, related, social, comment, newsletter, author, breadcrumb
+const BOILERPLATE_HEADING_RE = /^(?:related(?:\s+(?:stories|articles|posts|reading|news|links|content))?|more\s+(?:news|stories|articles|posts|from\b.*)|recommended|read\s+(?:more|next)|further\s+reading|about\s+the\s+author|editorial\s+contact|subscribe|newsletter|leave\s+a\s+(?:comment|reply)|jump\s+to|table\s+of\s+contents|contents|latest\s+on\b.*|top\s+comment\b.*|see\s+also|share\b.*|tags?|categories)$/i;
 
 const TAG_BUCKET_MAP: Record<string, number> = {
 	P: 0,
@@ -391,27 +394,36 @@ function isProtectedElementNode(el: Element, tag: string): boolean {
 }
 
 function isDataTableElement(table: Element): boolean {
-	// Check for caption, thead, or th among table sections/rows without expensive :scope queries
+	if (table.parentElement?.tagName === 'FIGURE') return true;
+	if (table.querySelector('pre, code')) return true;
+	// Check for caption, thead, th, or multi-column data rows (>=2 rows with >=3 cells)
+	let multiColRows = 0;
+	const checkRow = (row: Element): boolean => {
+		const cells = row.children;
+		let tdCount = 0;
+		for (let j = 0; j < cells.length; j++) {
+			const ct = cells[j].tagName;
+			if (ct === 'TH') return true;
+			if (ct === 'TD') tdCount++;
+		}
+		if (tdCount >= 3) multiColRows++;
+		return false;
+	};
 	const children = table.children;
 	for (let i = 0; i < children.length; i++) {
 		const child = children[i];
 		const tag = child.tagName;
 		if (tag === 'CAPTION' || tag === 'THEAD') return true;
 		if (tag === 'TR') {
-			for (let j = 0; j < child.children.length; j++) {
-				if (child.children[j].tagName === 'TH') return true;
-			}
+			if (checkRow(child)) return true;
 		} else if (tag === 'TBODY') {
 			const rows = child.children;
-			for (let r = 0; r < rows.length && r < 3; r++) {
-				const cells = rows[r].children;
-				for (let j = 0; j < cells.length; j++) {
-					if (cells[j].tagName === 'TH') return true;
-				}
+			for (let r = 0; r < rows.length && r < 4; r++) {
+				if (rows[r].tagName === 'TR' && checkRow(rows[r])) return true;
 			}
 		}
 	}
-	return false;
+	return multiColRows >= 2;
 }
 
 function buildTitleVariants(title: string): string[] {
@@ -494,6 +506,7 @@ interface SubtreeStats {
 	buttonCount: number;
 	inputCount: number;
 	hasTime: boolean;
+	hasCode: boolean;
 	hasProtected: boolean;
 	hasCandidateDescendant: boolean;
 	hasFormArticleDescendant: boolean;
@@ -613,6 +626,7 @@ export function extractBoilerplateBlocks(
 			buttonCount: tag === 'BUTTON' ? 1 : 0,
 			inputCount: INPUT_TAGS.has(tag) ? 1 : 0,
 			hasTime: tag === 'TIME',
+			hasCode: tag === 'CODE',
 			hasProtected: false,
 			hasCandidateDescendant: false,
 			hasFormArticleDescendant: tag === 'H1' || tag === 'MAIN' || tag === 'ARTICLE' || el.getAttribute('role') === 'main',
@@ -625,7 +639,8 @@ export function extractBoilerplateBlocks(
 			return stats;
 		}
 
-		const selfProtected = depth > 0 && (isProtectedElementNode(el, tag) || tag === 'CODE');
+		const isDataTable = tag === 'TABLE' && isDataTableElement(el);
+		const selfProtected = depth > 0 && (isProtectedElementNode(el, tag) || tag === 'CODE' || isDataTable);
 		if (selfProtected && tag !== 'CODE') {
 			stats.hasProtected = true;
 		}
@@ -634,7 +649,7 @@ export function extractBoilerplateBlocks(
 		const isHeading = HEADING_TAGS.has(tag);
 		const role = (el.getAttribute('role') || '').toLowerCase();
 		const nextInLandmark = inLandmark || (depth > 0 && (LANDMARK_TAGS.has(tag) || LANDMARK_ROLES.has(role)));
-		const nextInDataTable = tag === 'TABLE' ? (inDataTable || isDataTableElement(el)) : inDataTable;
+		const nextInDataTable = tag === 'TABLE' ? (inDataTable || isDataTable) : inDataTable;
 
 		let nextInLink = inLink;
 		if (tag === 'A') {
@@ -812,6 +827,7 @@ export function extractBoilerplateBlocks(
 				stats.buttonCount += cStats.buttonCount;
 				stats.inputCount += cStats.inputCount;
 				if (cStats.hasTime) stats.hasTime = true;
+				if (cStats.hasCode) stats.hasCode = true;
 				if (cStats.hasProtected) stats.hasProtected = true;
 				if (cStats.hasCandidateDescendant || childBlockRec !== null) stats.hasCandidateDescendant = true;
 				if (cStats.hasFormArticleDescendant) stats.hasFormArticleDescendant = true;
@@ -879,6 +895,10 @@ export function extractBoilerplateBlocks(
 	const mainChars = Math.max(1, runningChars);
 	const totalBlocks = Math.max(1, rawBlocks.length);
 
+	const isListingPage = rawBlocks.filter(
+		rb => rb.el.tagName === 'ARTICLE' && !rb.inLandmark && ((rb.selfMask | rb.ancMask) & CLUTTER_TOKEN_MASK) === 0
+	).length >= 3;
+
 	// Build final feature vectors in one linear pass over rawBlocks
 	const blocks: BoilerplateBlock[] = [];
 	const idxRemap = new Int32Array(rawBlocks.length).fill(-1);
@@ -903,12 +923,52 @@ export function extractBoilerplateBlocks(
 		const matchesTitle = r.textKey ? (textMatchesTitle(r.textKey, titleVariants) ? 1 : 0) : 0;
 		const repeatCount = r.textKey ? Math.max(0, (textCounts.get(r.textKey) || 0) - 1) : 0;
 		const parentLinkRatio = r.parentElStats ? r.parentElStats.linkChars / Math.max(1, r.parentElStats.chars) : 0;
+		const beforeProse = firstProseStart !== -1 && r.endChar <= firstProseStart;
+		const afterProse = lastProseEnd !== -1 && r.startChar >= lastProseEnd;
+		const tag = r.el.tagName;
+		const noClutter = !r.inLandmark && ((r.selfMask | r.ancMask) & CLUTTER_TOKEN_MASK) === 0;
+		const isHeadingAnchorWrapper =
+			!r.isHeading && s.hCount === 1 && s.pCount === 0 && s.liCount === 0 && s.words <= 15 &&
+			(tag === 'A' ? (r.el.getAttribute('href') || '').startsWith('#') : Boolean(r.el.closest('a[href^="#"]')));
+		const isPureHeading = r.isHeading || isHeadingAnchorWrapper;
+		const isProtectedMedia =
+			s.imgCount > 0 && noClutter && s.hCount === 0 && s.formCount === 0 && s.inputCount === 0 &&
+			(tag === 'FIGURE' || (!afterProse && (!beforeProse || (s.linkCount === 0 && s.words === 0)) && s.pCount === 0 && s.words <= 25 && s.linkCount <= s.imgCount * 2));
+		const isProtectedHeading =
+			isPureHeading && !r.inLandmark &&
+			((r.selfMask & (CLUTTER_TOKEN_MASK & ~(1 << 1))) === 0) &&
+			r.nextSiblingWords >= 8 &&
+			!(r.textKey && BOILERPLATE_HEADING_RE.test(r.textKey));
+		const isProtectedListItem =
+			tag === 'LI' && !r.inLandmark && (r.selfMask & CLUTTER_TOKEN_MASK) === 0 &&
+			(r.el.parentElement?.tagName === 'UL' || r.el.parentElement?.tagName === 'OL');
+		const isProtectedNestedList =
+			(tag === 'UL' || tag === 'OL') && !beforeProse && !afterProse && noClutter &&
+			r.el.parentElement?.tagName === 'LI';
+		const isProtectedBibList =
+			tag === 'OL' && noClutter && s.liCount >= 2 && s.linkChars / charsDenom < 0.5 && s.sentenceEndCount >= s.liCount;
+		const isProtectedMidInline =
+			(tag === 'A' || tag === 'SPAN') && !beforeProse && !afterProse && noClutter;
+		const isProtectedQuote =
+			tag === 'BLOCKQUOTE' && !beforeProse && !afterProse && !r.inLandmark &&
+			((r.selfMask | r.ancMask) & (CLUTTER_TOKEN_MASK & ~(1 << 3))) === 0;
+		const isProtectedCard =
+			isListingPage && noClutter && (tag === 'ARTICLE' || Boolean(r.el.closest('article')));
 
 		const isProtected =
 			s.hasProtected ||
 			(mainWords >= 40 && s.words >= mainWords / 2) ||
-			(r.el.tagName === 'FORM' && s.hasFormArticleDescendant) ||
-			(r.isHeading && matchesTitle === 1 && !r.inLandmark);
+			(tag === 'FORM' && s.hasFormArticleDescendant) ||
+			(r.isHeading && matchesTitle === 1 && !r.inLandmark) ||
+			(s.hasCode && noClutter && s.formCount === 0) ||
+			isProtectedMedia ||
+			isProtectedHeading ||
+			isProtectedListItem ||
+			isProtectedNestedList ||
+			isProtectedBibList ||
+			isProtectedMidInline ||
+			isProtectedQuote ||
+			isProtectedCard;
 
 		const f = new Float32Array(NUM_BOILERPLATE_FEATURES);
 		f[0] = s.words;
@@ -968,6 +1028,7 @@ export function extractBoilerplateBlocks(
 			parentIndex: mappedParent,
 			isLeaf: !s.hasCandidateDescendant,
 			protected: isProtected,
+			protectDescendants: isProtectedMedia || isProtectedHeading,
 			words: s.words,
 			imgCount: s.imgCount,
 			features: f,
@@ -991,6 +1052,7 @@ export function removeBoilerplate(mainContent: Element, options: BoilerplateOpti
 	if (blocks.length === 0) return 0;
 
 	const dropped = new Uint8Array(blocks.length);
+	const keptSubtree = new Uint8Array(blocks.length);
 	const toRemove: Array<{ el: Element; score: number }> = [];
 	const threshold = model.threshold;
 
@@ -999,6 +1061,13 @@ export function removeBoilerplate(mainContent: Element, options: BoilerplateOpti
 		if (block.parentIndex >= 0 && dropped[block.parentIndex]) {
 			dropped[i] = 1;
 			continue;
+		}
+		if (block.parentIndex >= 0 && keptSubtree[block.parentIndex]) {
+			keptSubtree[i] = 1;
+			continue;
+		}
+		if (block.protectDescendants) {
+			keptSubtree[i] = 1;
 		}
 		if (block.protected) {
 			continue;

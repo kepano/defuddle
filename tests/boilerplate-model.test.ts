@@ -64,10 +64,27 @@ function encodeTestModel(
 }
 
 describe('Boilerplate model runtime', () => {
-	test('is switched off while model weights are empty', () => {
-		expect(isBoilerplateModelEnabled()).toBe(false);
+	test('loads bundled model weights and can be disabled with model: null', () => {
+		expect(isBoilerplateModelEnabled()).toBe(true);
 		const doc = parseDocument('<html><body><article><p>Hello world.</p></article></body></html>');
-		expect(removeBoilerplate(doc.querySelector('article')!)).toBe(0);
+		expect(removeBoilerplate(doc.querySelector('article')!, { model: null })).toBe(0);
+	});
+
+	test('ignores Tailwind arbitrary bracket values when tokenizing classes', () => {
+		const doc = parseDocument(`<html><body><article>
+			<h2 class="scroll-mt-[calc(var(--marketing-header-height)+var(--article-breadcrumb-height))]">Section</h2>
+			<div class="breadcrumb scroll-mt-[var(--breadcrumb-height)]">Navigation trail</div>
+			<div class="[&amp;_p]:mt-0" data-testid="article-breadcrumb">Trail two</div>
+			<p>Substantial article prose paragraph with enough words and punctuation to anchor the document.</p>
+		</article></body></html>`);
+		const { blocks } = extractBoilerplateBlocks(doc.querySelector('article')!);
+		const idx = BOILERPLATE_FEATURE_NAMES.indexOf('tok_breadcrumb');
+		const heading = blocks.find(b => b.el.tagName === 'H2')!;
+		const nav1 = blocks.find(b => b.el.textContent === 'Navigation trail')!;
+		const nav2 = blocks.find(b => b.el.textContent === 'Trail two')!;
+		expect(heading.features[idx]).toBe(0);
+		expect(nav1.features[idx]).toBe(2);
+		expect(nav2.features[idx]).toBe(2);
 	});
 
 	test('decodes binary model and evaluates trees accurately', () => {
