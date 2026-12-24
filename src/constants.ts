@@ -108,7 +108,7 @@ export const EXACT_SELECTORS = [
 	'.jwplayer',
 
 	// ads
-	'.ad:not([class*="gradient"])',
+	'.ad',
 	'[class^="ad-" i]',
 	'[class$="-ad" i]:not([class~="with-ad" i])', // mixed article/ad wrappers (Puck)
 	'[data-ad-wrapper]',
@@ -135,15 +135,8 @@ export const EXACT_SELECTORS = [
 	'ads-breadcrumbs',
 
 	// header, nav
-	// Exclude headers that contain multiple paragraphs — some sites (e.g. Webflow blogs)
-	// use <header> as the main content wrapper rather than a navigation container.
-	// A single <p> (subtitle/deck) is still a page header, not article content.
-	'header:not(:has(p + p)):not(:has(img))',
-	// Position-fixed/sticky headers are always site navigation (never content wrappers),
-	// so they don't need the :not(:has(img)) guard — their images are logos/icons.
-	'header[class~="fixed"]',
-	'header[class~="sticky"]',
-	'.header:not(.banner)',
+	'header',
+	'.header',
 	'#header',
 	'#Header',
 	'#banner',
@@ -151,16 +144,13 @@ export const EXACT_SELECTORS = [
 	'nav',
 	'.navigation',
 	'#navigation',
-	// '.hero', // see issue #132
 	'[role="navigation" i]',
 	'[role="dialog" i]',
 	'[role="alertdialog" i]',
 	'[role*="complementary" i]',
 	'[class*="pagination" i]',
 	'.menu',
-	// '#menu', // see issue #106
 	'#siteSub',
-	// '.fixed', see issue #44
 	'.previous',
 
 	// metadata
@@ -181,11 +171,6 @@ export const EXACT_SELECTORS = [
 	'#title',
 	'#Title',
 	'#articleTag',
-	// '[href*="/category"]', // see issue #131
-	// '[href*="/categories"]', // see issue #131
-	// '[href*="/tag/"]',
-	// '[href*="/tags/"]',
-	// '[href*="/topics"]', // see issue #131
 	'[href*="/author/"]',
 	'[href*="/author?"]',
 	'[href$="/author"]',
@@ -213,9 +198,8 @@ export const EXACT_SELECTORS = [
 
 	// inputs, forms, elements
 	'.aside',
-	'aside:not([class*="callout"])',
+	'aside',
 	'button',
-		// '[role="button"]', Medium images
 	'canvas',
 	'date',
 	'dialog',
@@ -241,8 +225,6 @@ export const EXACT_SELECTORS = [
 	'[role="listbox"]',
 	'[role="option"]',
 	'textarea',
-	// 'time', // see issue #136
-	// 'relative-time', // see issue #136
 
 	// hidden
 	...HIDDEN_EXACT_SELECTORS,
@@ -359,7 +341,6 @@ export const PARTIAL_SELECTORS = [
 	'addcomment',
 	'addtoany',
 	'advert',
-//	'-ad-', howtogeek.com
 	'adlayout',
 	'ad-tldr',
 	'ad-placement',
@@ -374,7 +355,6 @@ export const PARTIAL_SELECTORS = [
 	'allterms',
 	'-alert-',
 	'alert-box',
-//	'appendix',
 	'_archive',
 	'around-the-web',
 	'aroundpages',
@@ -418,7 +398,6 @@ export const PARTIAL_SELECTORS = [
 	'article_title',
 	'articletopics',
 	'article-topics',
-//	'article-type',
 	'article-actions',
 	'article--lede', // The Verge
 	'articlewell',
@@ -426,8 +405,6 @@ export const PARTIAL_SELECTORS = [
 	'ambient-video__button',
 	'audio-card',
 	'beyondwords',
-//	'author', Gwern
-//	'-author',
 	'about-author',
 	'author-bio',
 	'author-box',
@@ -443,7 +420,6 @@ export const PARTIAL_SELECTORS = [
 	'back-to-top',
 	'backlink_container',
 	'backlinks-section',
-//	'banner',
 	'bio-block',
 	'biobox',
 	'blog-pager',
@@ -469,7 +445,6 @@ export const PARTIAL_SELECTORS = [
 	'card-text',
 	'card-media',
 	'card-post',
-//	'carousel',
 	'carouselcontainer',
 	'carousel-container',
 	'cat_header',
@@ -522,7 +497,6 @@ export const PARTIAL_SELECTORS = [
 	'dateheader',
 	'date-header',
 	'date-pub',
-//	'dialog',
 	'disclaimer',
 	'disclosure',
 	'discussion',
@@ -545,7 +519,6 @@ export const PARTIAL_SELECTORS = [
 	'entry-author-info',
 	'entry-categories',
 	'entry-date',
-//	'entry-meta',
 	'entry-title',
 	'entry-utility',
 	'-error',
@@ -568,7 +541,6 @@ export const PARTIAL_SELECTORS = [
 	'filed',
 	'fixheader',
 	'floating-vid',
-//	'follow',
 	'follower',
 	'footer',
 	'footnote-back',
@@ -583,17 +555,13 @@ export const PARTIAL_SELECTORS = [
 	'gated-popup',
 	'gh-feed',
 	'gist-meta',
-//	'global',
-//	'google',
 	'goog-',
 	'graph-view',
 
 	'hamburger',
 	'hawk-', // Future PLC affiliate deal widgets
 	'header-pattern', // The Verge
-//	'headlines', Mercurynews
 	'hero[_\\-a-z]',
-//	'-hidden',
 	'hide-for-print',
 	'hide-print',
 	'hide-when-no-script',
@@ -625,7 +593,6 @@ export const PARTIAL_SELECTORS = [
 	'keepreading',
 	'keep-reading',
 	'keep_reading',
-//	'keyword', // used in syntax highlighting
 	'keyword_wrap',
 	'kicker',
 
@@ -660,7 +627,6 @@ export const PARTIAL_SELECTORS = [
 	'media-inquiry',
 	'-menu',
 	'menu-',
-//	'meta-', syntax highlighting
 	'metadata',
 	'meta-bottom',
 	'meta-date',
@@ -684,8 +650,6 @@ export const PARTIAL_SELECTORS = [
 
 	'nav-',
 	'nav_',
-//	'navbar',
-//	'navigation',
 	'navcontainer',
 	'navigation-post',
 	'next-',
@@ -693,7 +657,6 @@ export const PARTIAL_SELECTORS = [
 	'no-script',
 	'newsgallery',
 	'news-story-title',
-//	'newsletter', used on Substack
 	'newsletter_',
 	'newsletterbanner',
 	'newslettercontainer',
@@ -713,7 +676,6 @@ export const PARTIAL_SELECTORS = [
 	'osano-cm',
 	'other-blogs',
 	'outline-view',
-//	'overlay',
 
 	'pagefoot',
 	'pagehead',
@@ -724,9 +686,7 @@ export const PARTIAL_SELECTORS = [
 	'permission-',
 	'plea',
 	'popular',
-//	'popup', Gwern
 	'popup_links',
-//	'popover',
 	'pop_stories',
 	'pop-up',
 	'post__author',
@@ -762,7 +722,6 @@ export const PARTIAL_SELECTORS = [
 	'post-tax',
 	'post_tax',
 	'posttag',
-//	'post_tag', https://opexnews.fr
 	'post-tag',
 	'post_time',
 	'posttitle',
@@ -770,7 +729,6 @@ export const PARTIAL_SELECTORS = [
 	'post_title',
 	'post__title',
 	'post-ufi-button',
-//	'preview', used on Obsidian Publish
 	'prev-post',
 	'prevnext',
 	'prev_next',
@@ -783,7 +741,6 @@ export const PARTIAL_SELECTORS = [
 	'privacy-notice',
 	'privacy-settings',
 	'profile',
-//	'promo',
 	'promo_article',
 	'promo-bar',
 	'promo-box',
@@ -838,8 +795,6 @@ export const PARTIAL_SELECTORS = [
 	'-search',
 	'section-nav',
 	'series-banner',
-//	'share',
-//	'-share', scitechdaily.com
 	'share-box',
 	'sharedaddy',
 	'share-icons',
@@ -854,7 +809,6 @@ export const PARTIAL_SELECTORS = [
 	'shortcode-id',
 	'show-for-print',
 	'sidebartitle',
-//	'sidebar_',
 	'sidebar-content',
 	'sidebar-element',
 	'sidebar-wrapper',
@@ -871,7 +825,6 @@ export const PARTIAL_SELECTORS = [
 	'siteheader',
 	'site-name',
 	'site-wordpress',
-//	'skip-',
 	'skip-content',
 	'skip-to-content',
 	'skip-link',
@@ -879,7 +832,6 @@ export const PARTIAL_SELECTORS = [
 	'_skip-link',
 	'-slider',
 	'slug-wrap',
-//	'social',
 	'social-author',
 	'social-button',
 	'social-shar',
@@ -888,9 +840,7 @@ export const PARTIAL_SELECTORS = [
 	'speedbump',
 	'sponsor',
 	'springercitation',
-//	'-stats',
 	'_stats',
-//	'sticky',
 	'sticky-social',
 	'story-date',
 	'story-navigation',
@@ -898,9 +848,7 @@ export const PARTIAL_SELECTORS = [
 	'storysmall',
 	'storypublishdate', // Medium
 	'subject-label',
-//	'subhead', #316
 	'submenu',
-//	'subscribe',
 	'-subscribe-',
 	'subscriber-drive',
 	'subscription-',
@@ -912,11 +860,9 @@ export const PARTIAL_SELECTORS = [
 	'tag-module',
 	'takeaways',
 	'taxonomy',
-//	'table-content',
 	'table-of-contents',
 	'tblc',
 	'tabs-',
-//	'teaser', Nature
 	'terminaltout',
 	'time-rubric',
 	'timestamp',
@@ -926,10 +872,8 @@ export const PARTIAL_SELECTORS = [
 	'-ticker',
 	'tiptout',
 	'-tout-',
-//	'-toc',
 	'toc-container',
 	'toggle-caption',
-//	'toolbar', prism.js
 	'tooltip-content',
 	'topbar',
 	'subnavbar',
@@ -937,7 +881,6 @@ export const PARTIAL_SELECTORS = [
 	'topic-footer',
 	'topic-list',
 	'topic-subnav',
-//	'top-section',
 	'top-wrapper',
 	'tree-item',
 	'trending',
@@ -957,7 +900,6 @@ export const PARTIAL_SELECTORS = [
 	'welcomebox',
 	'widget_pages',
 	'window__widget',
-//	'widget-'
 	// Webflow form state messages — shown after form submit, never article content
 	'w-form-done',
 	'w-form-fail',

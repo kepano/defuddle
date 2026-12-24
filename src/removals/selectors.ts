@@ -10,12 +10,83 @@ import {
 	INLINE_ELEMENTS
 } from '../constants';
 import { DebugRemoval } from '../types';
-import { textPreview, logDebug } from '../utils';
+import { textPreview, logDebug, countWords } from '../utils';
 import { getClassName, hasResponsiveShowClass } from '../utils/dom';
 
 const SCREEN_READER_LINK_TEXT_SELECTOR = ['sr-only', 'visually-hidden', 'screen-reader-text']
 	.map(name => `a [class*="${name}"]`).join(', ');
 const LINK_ANNOTATION_REGEX = /^[\s,(–-]*(?:(?:link )?opens in (?:a )?new (?:window|tab)|new (?:window|tab)|external(?: link| site| website)?)[\s).]*$/i;
+const NEVER_PROTECT_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'META', 'LINK', 'TEMPLATE']);
+
+function textAndLinkLength(el: Element): { total: number; link: number } {
+	const total = (el.textContent || '').replace(/\s+/g, ' ').trim().length;
+	let link = 0;
+	for (const a of el.querySelectorAll('a')) {
+		link += (a.textContent || '').replace(/\s+/g, ' ').trim().length;
+	}
+	return { total, link };
+}
+
+function countContentWords(el: Element): number {
+	let words = countWords(el.textContent || '');
+	for (const nonContent of el.querySelectorAll('script, style, noscript, template')) {
+		if (!nonContent.parentElement?.closest('script, style, noscript, template')) {
+			words -= countWords(nonContent.textContent || '');
+		}
+	}
+	return Math.max(0, words);
+}
+
+function isProtectedContent(
+	el: Element,
+	type: 'exact' | 'partial',
+	mainContent: Element | null | undefined,
+	mainWords: number,
+	skipHiddenExactSelectors: boolean
+): boolean {
+	const tag = el.tagName;
+	if (NEVER_PROTECT_TAGS.has(tag)) return false;
+
+	const isHidden = !skipHiddenExactSelectors && el.matches(HIDDEN_EXACT_SELECTOR) && !hasResponsiveShowClass(getClassName(el));
+	if (isHidden) return false;
+
+	// 1. Element holding at least half of the main content's words (when main content has 40+ words)
+	if (mainContent && mainWords >= 40 && mainContent.contains(el)) {
+		if ((el.textContent || '').length >= mainWords / 2 && countContentWords(el) >= mainWords / 2) {
+			return true;
+		}
+	}
+
+	// 2. A <form> that wraps the article
+	if (tag === 'FORM' && el.querySelector('h1, main, article, [role="main"]')) return true;
+
+	// 3. A link inside a prose paragraph (8+ words, 20+ non-link chars), outside nav/header/footer/aside
+	if (tag === 'A' && !el.closest('nav, header, footer, aside')) {
+		const p = el.closest('p');
+		if (p) {
+			const { total, link } = textAndLinkLength(p);
+			if (countWords(p.textContent || '') >= 8 && total - link >= 20) return true;
+		}
+	}
+
+	// 4. A visible image inside <p> or <figure>, or a <figure> with an image matched only by a partial rule
+	if (tag === 'IMG' && el.closest('p, figure')) return true;
+	if (type === 'partial' && tag === 'FIGURE' && el.querySelector('img')) return true;
+
+	// 5. For partial matches only: a headed <section> with paragraphs, or a prose <ul>/<ol>
+	if (type === 'partial') {
+		if (tag === 'SECTION' && el.querySelector('h1, h2, h3, h4, h5, h6') && el.querySelector('p')) {
+			const { total, link } = textAndLinkLength(el);
+			if (total > 0 && link < total * 0.5 && countContentWords(el) >= 20) return true;
+		}
+		if ((tag === 'UL' || tag === 'OL') && el.querySelectorAll('li').length >= 2) {
+			const { total, link } = textAndLinkLength(el);
+			if (total >= 40 && link < total * 0.4) return true;
+		}
+	}
+
+	return false;
+}
 
 // Layout tables (email newsletters, old sites) put clutter in cells too, so only
 // protect cells of tables with header structure
@@ -202,12 +273,17 @@ export function removeBySelector(doc: Document, debug: boolean, removeExact: boo
 		});
 	}
 
+	const mainWords = mainContent && elementsToRemove.size > 0 ? countContentWords(mainContent) : 0;
+
 	// Remove all collected elements in a single pass
 	// Skip elements that are ancestors of mainContent to avoid disconnecting it
 	// Skip footnote list containers, their parents, and immediate children
 	// Skip anchor links inside headings - the heading transform handles these
 	elementsToRemove.forEach(({ type, selector }, el) => {
 		if (mainContent && el.contains(mainContent)) {
+			return;
+		}
+		if (isProtectedContent(el, type, mainContent, mainWords, skipHiddenExactSelectors)) {
 			return;
 		}
 		if (el.tagName === 'A' && el.closest('h1, h2, h3, h4, h5, h6')) {
