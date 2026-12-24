@@ -13,8 +13,6 @@ The opening section introduces a research project and describes how the observat
 > 
 > ![Comparison of research measurements](https://example.com/chart.png)
 > 
-> Comparison of research measurements
-> 
 > The article continues after its chart. The comparison shows why a single observation cannot establish the overall trend, so the researchers repeated the experiment before drawing any conclusions.
 
 > The second continuation compares the repeated measurements with the original results. The same pattern appeared in both groups, although the size of the difference varied with the weather and the time of day.

@@ -1172,7 +1172,9 @@ function keepsSpaceBeforeHighPunctuation(language: string | undefined): boolean 
 }
 
 function removeEmptyLines(element: Element, doc: Document, keepSpaceBeforeHighPunctuation: boolean = false): void {
-	const spaceBeforePunctuation = keepSpaceBeforeHighPunctuation ? /\s+([,.])/g : /\s+([,.!?:;])/g;
+	const spaceBeforePunctuation = keepSpaceBeforeHighPunctuation
+		? /\s+([,.]+)(?=\s|[)\]}"'”’»]|$)/g
+		: /\s+([,.!?:;]+)(?=\s|[)\]}"'”’»]|$)/g;
 	let removedCount = 0;
 	const startTime = Date.now();
 
@@ -1284,11 +1286,18 @@ function removeEmptyLines(element: Element, doc: Document, keepSpaceBeforeHighPu
 					// Don't add space if:
 					// 1. Next is a footnote reference — markers hug the preceding word
 					// 2. Next content starts with punctuation, a closing quote or bracket, or a dash
-					// 3. Current content ends with punctuation, an opening quote or bracket, or a dash
-					// 4. There's already a space
+					// 3. Current content ends with punctuation, an opening quote or bracket, an apostrophe, or a dash
+					// 4. Mid-word bold (<b>/<strong>) adjacent to a text node continuing the word (#288)
+					// 5. There's already a space
 					const nextIsFootnoteRef = isFootnoteRef(next);
 					const nextStartsWithPunctuation = nextContent.match(/^[,.!?:;)\]”’'—–]/);
-					const currentEndsWithPunctuation = currentContent.match(/[,.!?:;(\[“‘'—–]\s*$/);
+					const currentEndsWithPunctuation = currentContent.match(/[,.!?:;(\[“‘'’—–]\s*$/);
+					const isBoldNode = (n: Node) =>
+						isElement(n) && ((n as Element).tagName.toLowerCase() === 'b' || (n as Element).tagName.toLowerCase() === 'strong');
+					const isMidWordBold =
+						((isBoldNode(current) && isTextNode(next)) || (isTextNode(current) && isBoldNode(next))) &&
+						/\p{L}$/u.test(currentContent) &&
+						/^\p{Ll}/u.test(nextContent);
 
 					const hasSpace = (isTextNode(current) &&
 									(current.textContent || '').endsWith(' ')) ||
@@ -1299,6 +1308,7 @@ function removeEmptyLines(element: Element, doc: Document, keepSpaceBeforeHighPu
 					if (!nextIsFootnoteRef &&
 						!nextStartsWithPunctuation &&
 						!currentEndsWithPunctuation &&
+						!isMidWordBold &&
 						!hasSpace) {
 						const space = doc.createTextNode(' ');
 						node.insertBefore(space, next);
