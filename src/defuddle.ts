@@ -91,6 +91,10 @@ export class Defuddle {
 		return this._withDebugErrors(this._parse() ?? this._fallbackResponse(startTime));
 	}
 
+	/**
+	 * Run parsing with retries. Returns null if an unhandled error occurs;
+	 * callers fall back to `_fallbackResponse()` so public APIs always return a response.
+	 */
 	private _parse(): DefuddleResponse | null {
 		this._parseErrors.clear();
 		try {
@@ -308,7 +312,9 @@ export class Defuddle {
 	}
 
 	private _recordError(error: unknown): void {
-		console.error('Defuddle', 'Error processing document:', error);
+		if (this.debug) {
+			console.error('Defuddle', 'Error processing document:', error);
+		}
 		this._parseErrors.add(String(error));
 	}
 
@@ -822,12 +828,15 @@ export class Defuddle {
 				return this.getExtractorVariables(extracted.variables) || null;
 			}
 		} catch (error) {
-			console.error('Defuddle', 'Error fetching async variables:', error);
+			if (this.debug) {
+				console.error('Defuddle', 'Error fetching async variables:', error);
+			}
 		}
 
 		return null;
 	}
 
+	/** Returns null when no async extractor matches or extraction fails. */
 	private async tryAsyncExtractor(
 		finder: (document: Document, url: string, schemaOrgData?: any, options?: ExtractorOptions) => BaseExtractor | null
 	): Promise<DefuddleResponse | null> {
@@ -845,7 +854,9 @@ export class Defuddle {
 				return this.buildExtractorResponse(extracted, metadata, startTime, extractor, pageMetaTags);
 			}
 		} catch (error) {
-			console.error('Defuddle', 'Error in async extraction:', error);
+			if (this.debug) {
+				console.error('Defuddle', 'Error in async extraction:', error);
+			}
 		}
 
 		return null;
@@ -857,11 +868,23 @@ export class Defuddle {
 		const profile: Record<string, number> = {};
 		const doProfile = this.options.profile ?? false;
 		const profileStep = <T>(name: string, fn: () => T): T => {
-			if (!doProfile) return fn();
-			const t = performance.now();
-			const result = fn();
-			profile[name] = Math.round(performance.now() - t);
-			return result;
+			const t = doProfile ? performance.now() : 0;
+			try {
+				const result = fn();
+				if (doProfile) profile[name] = Math.round(performance.now() - t);
+				return result;
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				const stepError = new Error(`step "${name}" failed: ${message}`);
+				// Keep the original error type in debug.errors (e.g. "TypeError: ...")
+				if (error instanceof Error) stepError.name = error.name;
+				Object.defineProperty(stepError, 'cause', {
+					value: error,
+					configurable: true,
+					writable: true,
+				});
+				throw stepError;
+			}
 		};
 
 		// Guard against empty/broken documents (e.g. empty HTML, bot-blocked pages)
@@ -1258,7 +1281,9 @@ export class Defuddle {
 				}
 			});
 		} catch (e) {
-			console.error('Defuddle: Error evaluating media queries:', e);
+			if (this.debug) {
+				console.error('Defuddle: Error evaluating media queries:', e);
+			}
 		}
 
 		return mobileStyles;
@@ -1277,7 +1302,9 @@ export class Defuddle {
 					appliedCount++;
 				});
 			} catch (e) {
-				console.error('Defuddle', 'Error applying styles for selector:', selector, e);
+				if (this.debug) {
+					console.error('Defuddle', 'Error applying styles for selector:', selector, e);
+				}
 			}
 		});
 
@@ -1765,8 +1792,8 @@ export class Defuddle {
 					rawSchemaItems.push(jsonData);
 				}
 			} catch (error) {
-				console.error('Defuddle: Error parsing schema.org data:', error);
 				if (this.debug) {
+					console.error('Defuddle: Error parsing schema.org data:', error);
 					console.error('Defuddle: Problematic JSON content:', jsonContent);
 				}
 			}
