@@ -119,12 +119,12 @@ describe('degraded whole-<body> fallback', () => {
 
 		throwOnNextCall.value = true;
 		const retried = parse();
-		expect(retried.debug?.errors).toEqual(['Error: simulated pipeline failure']);
+		expect(retried.debug?.errors).toEqual(['Error: step "standardizeContent" failed: simulated pipeline failure']);
 		expect(retried.debug?.contentSelector).toBeTruthy();
 
 		throwAlways.value = true;
 		const fallback = parse();
-		expect(fallback.debug?.errors).toEqual(['Error: simulated pipeline failure']);
+		expect(fallback.debug?.errors).toEqual(['Error: step "standardizeContent" failed: simulated pipeline failure']);
 		expect(fallback.debug?.contentSelector).toBe('');
 	});
 
@@ -168,7 +168,10 @@ describe('degraded whole-<body> fallback', () => {
 		const res = new Defuddle(doc, { url: 'https://example.com/', debug: true }).parse();
 
 		expect(res.content).toContain('Copyright 2026');
-		expect(res.debug?.errors).toEqual(['Error: simulated resolver failure']);
+		expect(res.debug?.errors).toEqual([
+			'Error: step "resolveStreamedContent" failed: simulated resolver failure',
+			'Error: simulated resolver failure'
+		]);
 	});
 
 	test('returns the body fallback when the schema.org search throws', async () => {
@@ -197,7 +200,10 @@ describe('degraded whole-<body> fallback', () => {
 
 		const res = defuddle().parse();
 		expect(res.content).toContain('Copyright 2026');
-		expect(res.debug?.errors).toEqual(['Error: simulated preprocessing failure']);
+		expect(res.debug?.errors).toEqual([
+			'Error: step "prepareImages" failed: simulated preprocessing failure',
+			'Error: simulated preprocessing failure'
+		]);
 		expect(res).toMatchObject({ title: 'Test Article', domain: 'example.com', description: '', author: '', site: 'example.com' });
 		expect((await defuddle().parseAsync()).content).toContain('Copyright 2026');
 
