@@ -1611,7 +1611,8 @@ export class Defuddle {
 
 		if (canReadShadow) {
 			// Direct traversal works (main world / Node.js)
-			for (let i = origElements.length - 1; i >= 0; i--) {
+			// Outer hosts first, while the children still have their slot attribute.
+			for (let i = 0; i < origElements.length; i++) {
 				const origEl = origElements[i];
 				if (!origEl.shadowRoot) continue;
 
@@ -1719,6 +1720,7 @@ export class Defuddle {
 	 */
 	private replaceShadowHost(el: Element, shadowHtml: string, doc: Document): void {
 		const fragment = parseHTML(doc, shadowHtml);
+		this.fillSlots(fragment, el);
 		if (el.tagName.includes('-')) {
 			// Custom element — replace with a div to prevent re-initialization
 			const div = doc.createElement('div');
@@ -1727,6 +1729,31 @@ export class Defuddle {
 		} else {
 			el.textContent = '';
 			el.appendChild(fragment);
+		}
+	}
+
+	/**
+	 * Move a shadow host's children to where its shadow tree displays them. Each
+	 * child goes in the first <slot> with its name; a slot without children shows
+	 * its fallback content.
+	 */
+	private fillSlots(shadow: DocumentFragment, host: Element): void {
+		const slots = Array.from(shadow.querySelectorAll('slot'));
+		if (slots.length === 0) return;
+
+		const children = new Map<string, Node[]>();
+		for (const child of Array.from(host.childNodes)) {
+			if (child.nodeType !== 1 && child.nodeType !== 3) continue;
+			const name = (child as Element).getAttribute?.('slot') ?? '';
+			children.set(name, [...(children.get(name) ?? []), child]);
+		}
+
+		for (const slot of slots) {
+			const name = slot.getAttribute('name') ?? '';
+			const shown = children.get(name) ?? Array.from(slot.childNodes);
+			children.delete(name);
+			for (const node of shown) slot.parentNode?.insertBefore(node, slot);
+			slot.remove();
 		}
 	}
 
