@@ -1070,6 +1070,40 @@ class FootnoteHandler {
 				return footnotes;
 			}
 
+			// Tufte CSS sidenotes: label.sidenote-number + input.margin-toggle + span.sidenote
+			// The label is empty (the number comes from a CSS counter) and there is
+			// no formal footnote list, so the span is the only copy of the note.
+			const tufteLabels = element.querySelectorAll('label.sidenote-number');
+			if (tufteLabels.length > 0) {
+				let footnoteCount = 1;
+				tufteLabels.forEach((label: any) => {
+					let sibling = label.nextElementSibling;
+					let inputEl: any = null;
+					if (sibling?.tagName === 'INPUT' && sibling.classList?.contains('margin-toggle')) {
+						inputEl = sibling;
+						sibling = sibling.nextElementSibling;
+					}
+					if (!sibling || sibling.tagName !== 'SPAN' || !sibling.classList?.contains('sidenote')) return;
+
+					footnotes[footnoteCount] = {
+						content: sibling.cloneNode(true),
+						originalId: String(footnoteCount),
+						refs: [`fnref:${footnoteCount}`]
+					};
+
+					const ref = this.createFootnoteReference(String(footnoteCount), `fnref:${footnoteCount}`);
+					inputEl?.remove();
+					sibling.remove();
+					label.replaceWith(ref);
+
+					footnoteCount++;
+				});
+
+				if (footnoteCount > 1) {
+					return footnotes;
+				}
+			}
+
 			// Remove standalone sidenotes that duplicate the formal footnote list
 			element.querySelectorAll('span.sidenote').forEach((sidenote: any) => {
 				sidenote.remove();
