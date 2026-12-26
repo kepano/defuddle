@@ -64,9 +64,14 @@ describe('Media removal', () => {
 		expect(result.contentMarkdown).toContain('Two views of the same model');
 	});
 
-	test('keeps the still when the video source cannot be saved', () => {
+	test.each([
+		'src="blob:temporary"',
+		'src="ftp://example.com/demo.mp4"',
+		'hidden src="/demo.mp4"',
+		'style="display:none" src="/demo.mp4"'
+	])('keeps the still when the video cannot be shown (%s)', attributes => {
 		const markdown = createMarkdownContent(
-			'<figure><video src="blob:temporary" poster="/still.jpg"></video><img src="/still.jpg" alt="Preview"></figure>',
+			`<figure><video ${attributes} poster="/still.jpg"></video><img src="/still.jpg" alt="Preview"></figure>`,
 			'https://example.com/article'
 		);
 		expect(markdown).toBe('![Preview](/still.jpg)');

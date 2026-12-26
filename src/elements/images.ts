@@ -3,7 +3,7 @@
  */
 
 import { isElement, isTextNode } from '../utils';
-import { transferContent, parseHTML, serializeHTML, isDangerousUrl, hasVideoSource } from '../utils/dom';
+import { transferContent, parseHTML, serializeHTML, isDangerousUrl, isUsableVideo } from '../utils/dom';
 import { BLOCK_LEVEL_ELEMENTS } from '../constants';
 
 // Pre-compile regular expressions
@@ -387,10 +387,10 @@ function findMainImages(element: Element): Element[] {
 
 	const images = Array.from(element.querySelectorAll('picture, img, video')).filter(node => {
 		const tag = node.tagName.toLowerCase();
-		if (tag === 'video') return hasVideoSource(node);
+		if (tag === 'video') return isUsableVideo(node);
 		if (tag === 'picture') return true;
 		const video = node.closest('video');
-		return !node.closest('picture') && !(video && hasVideoSource(video)) && !isPlaceholderImage(node);
+		return !node.closest('picture') && !(video && isUsableVideo(video)) && !isPlaceholderImage(node);
 	});
 	if (images.length > 0) {
 		return images;

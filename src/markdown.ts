@@ -1,6 +1,6 @@
 import TurndownService from 'turndown';
 import { isElement, isTextNode } from './utils';
-import { escapeHtml, serializeHTML, isDirectTableChild, isDangerousUrl, stripUnsafeElements, hasVideoSource, isVideoPoster } from './utils/dom';
+import { escapeHtml, serializeHTML, isDirectTableChild, isDangerousUrl, stripUnsafeElements, isUsableVideo, isVideoPoster } from './utils/dom';
 import { fencedLines, transformOutsideCodeFences } from './utils/code-fences';
 import type { DefuddleResponse, DefuddleOptions } from './types';
 
@@ -488,7 +488,7 @@ export function createMarkdownContent(content: string, url: string) {
 			// A gallery's own figures convert one by one.
 			if (node.querySelector('figure')) return content;
 			// Let the video keep rule and the image rule handle mixed figures in order.
-			if (Array.from(node.querySelectorAll('video')).some(hasVideoSource)) return content;
+			if (Array.from(node.querySelectorAll('video')).some(isUsableVideo)) return content;
 
 			const images = Array.from(node.querySelectorAll('img')).map(asGenericElement);
 			const figcaption = node.querySelector('figcaption');
