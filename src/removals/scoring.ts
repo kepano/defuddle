@@ -94,10 +94,10 @@ export class ContentScorer {
 		return score * (1 - Math.min(s[6] / (s[1] || 1), 0.5));
 	}
 
-	static findBestElement(elements: Element[], minScore: number = 50, index?: Map<Element, ElementScoreStats>): Element | null {
+	static findBestElement(elements: Element[], minScore: number = 50): Element | null {
 		let best: Element | null = null, bestScore = 0;
 		for (const el of elements) {
-			const score = this.scoreElement(el, index && index.get(el));
+			const score = this.scoreElement(el);
 			if (score > bestScore) { bestScore = score; best = el; }
 		}
 		return bestScore > minScore ? best : null;

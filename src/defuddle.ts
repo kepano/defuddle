@@ -7,8 +7,7 @@ import {
 	MOBILE_WIDTH,
 	BLOCK_ELEMENTS_SELECTOR,
 	HIDDEN_EXACT_SKIP_SELECTOR,
-	ENTRY_POINT_ELEMENTS,
-	ENTRY_POINT_ELEMENTS_JOINED
+	ENTRY_POINT_ELEMENTS
 } from './constants';
 import { standardizeContent, standardizeExtractorOutput } from './standardize';
 import { standardizeFootnotes, FOOTNOTE_SECTION_RE } from './elements/footnotes';
@@ -1210,7 +1209,7 @@ export class Defuddle {
 	}
 
 	private findMainContent(doc: Document): Element | null {
-		const matched = Array.from(doc.querySelectorAll(ENTRY_POINT_ELEMENTS_JOINED));
+		const matched = Array.from(doc.querySelectorAll(ENTRY_POINT_ELEMENTS.join(',')));
 		if (matched.length === 0) {
 			return this.findContentByScoring(doc);
 		}
@@ -1280,7 +1279,7 @@ export class Defuddle {
 		const tables = Array.from(doc.getElementsByTagName('table'));
 		const hasTableLayout = tables.some(table => {
 			const width = parseInt(table.getAttribute('width') || '0');
-			const style = this.getComputedStyle(table);
+			const style = getComputedStyle(table);
 			const tableClass = getClassName(table).toLowerCase();
 			return width > 400 ||
 				(style?.width?.includes('px') && parseInt(style.width) > 400) ||
@@ -1352,10 +1351,6 @@ export class Defuddle {
 		}
 
 		return parts.join(' > ');
-	}
-
-	private getComputedStyle(element: Element): CSSStyleDeclaration | null {
-		return getComputedStyle(element);
 	}
 
 	// Move footnote sections that live outside the main content element into it.

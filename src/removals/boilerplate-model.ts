@@ -6,7 +6,7 @@ import {
 	COMMENT_CONTAINER_SELECTOR,
 } from '../constants';
 import { DebugRemoval } from '../types';
-import { countWords, normalizeText, textPreview, logDebug, isCJK, TITLE_SEP_RE } from '../utils';
+import { countWords, normalizeText, logDebug, isCJK, TITLE_SEP_RE } from '../utils';
 import { getClassName, hasResponsiveShowClass } from '../utils/dom';
 import { BOILERPLATE_MODEL_B64 } from './boilerplate-model-data';
 
@@ -102,11 +102,12 @@ function markRemoved(nodes: TreeNode[], idx: number, code: number): void {
 	for (let k = idx + 1; k <= n.z; k++) if (!nodes[k].r) nodes[k].r = sub;
 }
 
+const isList = (t: string) => t === 'UL' || t === 'OL';
 const ancBitsFor = (t: string, id: string) =>
 	(t === 'PRE' || t === 'CODE' ? 256 : 0) | (LANDMARK_TAGS.has(t) ? 1024 : 0) |
 	(t === 'P' || t === 'FIGURE' ? 2048 : 0) | (HEADING_TAGS.has(t) ? 4096 : 0) |
-	(id === 'footnotes' ? 8192 : 0) | (tagIn(' P LI TD TH SPAN H1 H2 H3 H4 H5 H6 ', t) ? 16384 : 0) |
-	(t === 'A' ? 32768 : 0) | (t === 'TABLE' ? 65536 : 0) | (t === 'UL' || t === 'OL' ? 131072 : 0);
+	(id === 'footnotes' ? 8192 : 0) | (HEADING_TAGS.has(t) || tagIn(' P LI TD TH SPAN ', t) ? 16384 : 0) |
+	(t === 'A' ? 32768 : 0) | (t === 'TABLE' ? 65536 : 0) | (isList(t) ? 131072 : 0);
 
 // buildContentTree mode bits: 1=exact, 2=skipHiddenExact, 4=footnoteLists, 8=math, 16=protAttrs
 function buildContentTree(root: Element, mode: number): { nodes: TreeNode[]; exactCount: number } {
@@ -327,7 +328,7 @@ export function decodeBoilerplateModel(bytes: Uint8Array): CompiledBoilerplateMo
 
 let cachedModel: CompiledBoilerplateModel | null | undefined;
 
-export function getBoilerplateModel(): CompiledBoilerplateModel | null {
+function getBoilerplateModel(): CompiledBoilerplateModel | null {
 	if (cachedModel !== undefined) return cachedModel;
 	return (cachedModel = BOILERPLATE_MODEL_B64 ? decodeBoilerplateModel(decodeBase64(BOILERPLATE_MODEL_B64)) : null);
 }
@@ -485,7 +486,7 @@ interface RawBlockRecord {
 }
 
 // Bitmask: 1=hash, 2=sameHost, 4=parentPath
-export function classifyLinkHref(href: string, pageUrl: URL | null, pageHost: string, pagePath: string): number {
+function classifyLinkHref(href: string, pageUrl: URL | null, pageHost: string, pagePath: string): number {
 	const trimmed = href.trim();
 	if (!trimmed) return 0;
 	if (trimmed.startsWith('#')) return 3;
@@ -505,7 +506,7 @@ export function classifyLinkHref(href: string, pageUrl: URL | null, pageHost: st
 	}
 }
 
-export function parsePageUrl(url?: string): [URL | null, string, string] {
+function parsePageUrl(url?: string): [URL | null, string, string] {
 	if (url) {
 		try {
 			const parsed = new URL(url);
@@ -784,8 +785,8 @@ function extractBoilerplateBlocksFromTree(
 			isPureHeading && !inL && ((r.sm & (CLUTTER_TOKEN_MASK & ~2)) === 0) &&
 			r.nsw >= 8 && !(r.tk && BOILERPLATE_HEADING_RE.test(r.tk));
 		const pTag = tn.p >= 0 ? nodes[tn.p].t : '';
-		const prevIdx = (tag === 'UL' || tag === 'OL' || (tag === 'P' && afterProse)) ? aliveSib(nodes, r.nIdx, -1) : -1;
-		const nextIdx = (tag === 'UL' || tag === 'OL') ? aliveSib(nodes, r.nIdx, 1) : -1;
+		const prevIdx = (isList(tag) || (tag === 'P' && afterProse)) ? aliveSib(nodes, r.nIdx, -1) : -1;
+		const nextIdx = isList(tag) ? aliveSib(nodes, r.nIdx, 1) : -1;
 		const hasBpHeading = !!(st.h && (BOILERPLATE_HEADING_RE.test(st.h) || UPSELL_TEXT_RE.test(st.h) || REVIEW_TEXT_RE.test(st.h)));
 		const isReviewContainer = REVIEW_CONTAINER_RE.test(`${tn.id} ${tn.c}`);
 
@@ -796,8 +797,8 @@ function extractBoilerplateBlocksFromTree(
 			(isH && matchesTitle === 1 && !inL) ||
 			(!!(st.fl & 4) && noClutter && c[14] === 0) ||
 			isProtectedMedia || isProtectedHeading ||
-			(tag === 'LI' && !inL && (r.sm & CLUTTER_TOKEN_MASK) === 0 && (pTag === 'UL' || pTag === 'OL')) ||
-			((tag === 'UL' || tag === 'OL') && !beforeProse && !afterProse && noClutter && (pTag === 'LI' ||
+			(tag === 'LI' && !inL && (r.sm & CLUTTER_TOKEN_MASK) === 0 && isList(pTag)) ||
+			(isList(tag) && !beforeProse && !afterProse && noClutter && (pTag === 'LI' ||
 				(prevIdx >= 0 && nextIdx >= 0 && HEADING_TAGS.has(nodes[prevIdx].t) && HEADING_TAGS.has(nodes[nextIdx].t) &&
 				!BOILERPLATE_HEADING_RE.test(normalizeText(aliveText(nodes, prevIdx)))))) ||
 			(tag === 'OL' && noClutter && c[13] >= 2 && c[2] / charsDenom < 0.5 && c[8] >= c[13]) ||
@@ -1014,7 +1015,6 @@ export function runSingleReadRemovals(
 	const sib = (i: number, d: -1 | 1) => aliveSib(nodes, i, d);
 	const ht = (i: number, tags: string) => anyDesc(nodes, i, d => tagIn(tags, d.t));
 	const kids = (i: number) => nodes[i].s.filter((s): s is number => typeof s === 'number' && !nodes[s].r);
-	const isList = (t: string) => t === 'UL' || t === 'OL';
 	const log = (st: string, reason: string, i: number, sel?: string) => {
 		if (debug && debugRemovals) {
 			const entry: DebugRemoval = { step: st, reason, text: aliveText(nodes, i).trim().substring(0, 200) };
@@ -1054,7 +1054,7 @@ export function runSingleReadRemovals(
 			}
 			if (reason) {
 				count++;
-				if (debug && debugRemovals) debugRemovals.push({ step: 'removeHiddenElements', reason, text: textPreview(el) });
+				log('removeHiddenElements', reason, i);
 				n.r = i <= until ? 17 : 1;
 				if (n.z > until) until = n.z;
 			} else if (i <= until) n.r = 17;
@@ -1062,6 +1062,7 @@ export function runSingleReadRemovals(
 		logDebug(debug, 'Removed hidden elements:', count);
 	});
 
+	let hasBtnOps = false;
 	if (opts.removeExactSelectors && exactCount) step('removeBySelector', () => {
 		const skipHidden = !opts.removeHiddenElements;
 		for (let i = 1; i < nodes.length; i++) {
@@ -1092,7 +1093,7 @@ export function runSingleReadRemovals(
 
 		const mainWords = countWords(aliveText(nodes, 0, true));
 		const pCache = new Map<number, boolean>();
-		const proseP = (pText: string, linkLen: number) => countWords(pText) >= 8 && pText.replace(/\s+/g, ' ').trim().length - linkLen >= 20;
+		const proseP = (t: string, linkLen: number) => countWords(t) >= 8 && t.length - linkLen >= 20;
 
 		const shouldKeep = (i: number): boolean => {
 			const n = nodes[i], tag = n.t, fl = n.f;
@@ -1109,13 +1110,13 @@ export function runSingleReadRemovals(
 						if (ok === undefined) {
 							let link = 0;
 							for (const a of descLinks(nodes, pIdx, false)) link += ct(a.i).length;
-							pCache.set(pIdx, ok = proseP(aliveText(nodes, pIdx), link));
+							pCache.set(pIdx, ok = proseP(ct(pIdx), link));
 						}
 						if (ok) return true;
 					} else if (rP) {
 						let link = 0;
 						for (const a of rP.querySelectorAll('a')) link += (a.textContent || '').replace(/\s+/g, ' ').trim().length;
-						if (proseP(rP.textContent || '', link)) return true;
+						if (proseP((rP.textContent || '').replace(/\s+/g, ' ').trim(), link)) return true;
 					}
 				}
 				if (tag === 'IMG' && (fl & 2048)) return true;
@@ -1133,37 +1134,40 @@ export function runSingleReadRemovals(
 			for (const i of toRemove) if (nodes[i].e.classList.contains('comments') && protComments.some(c => c.i <= i && i <= c.z)) toRemove.delete(i);
 		}
 
-		const btns: number[] = [];
+		const restoreProm = (m: number) => {
+			nodes[m].r = 0;
+			for (let d = m + 1; d <= nodes[m].z; d++) if (nodes[d].r === 20) nodes[d].r = 0;
+		};
 		for (const i of toRemove) {
 			const n = nodes[i];
-			if (n.t === 'BUTTON' && (ht(i, ' IMG PICTURE VIDEO ') || (n.f & 16384))) {
-				if (!n.r) btns.push(i);
-				continue;
+			if (n.r) continue;
+			if (n.t === 'BUTTON') {
+				const prom: number[] = [];
+				for (let m = i + 1; m <= n.z; m++) if (!nodes[m].r && tagIn(' IMG PICTURE VIDEO ', nodes[m].t)) prom.push(m);
+				if (prom.length || (n.f & 16384)) {
+					hasBtnOps = true;
+					const ps = nodes[n.p].s, pos = ps.indexOf(i);
+					let repl: (number | string)[];
+					if (prom.length) {
+						markRemoved(nodes, i, 4);
+						for (const m of prom) {
+							restoreProm(m);
+							const old = nodes[nodes[m].p].s, p = old.indexOf(m);
+							if (p >= 0) old.splice(p, 1);
+							nodes[m].p = n.p;
+						}
+						repl = prom;
+					} else {
+						n.r = 3;
+						for (const s of n.s) if (typeof s === 'number') nodes[s].p = n.p;
+						repl = n.s;
+					}
+					if (pos >= 0) ps.splice(pos, 1, ...repl);
+					continue;
+				}
 			}
 			log('removeBySelector', 'exact selector match', i, 'exact');
-			if (!n.r) markRemoved(nodes, i, 2);
-		}
-
-		for (let k = btns.length - 1; k >= 0; k--) {
-			const i = btns[k], n = nodes[i];
-			if (n.r) continue;
-			const ps = nodes[n.p].s, pos = ps.indexOf(i), prom: number[] = [];
-			for (let m = i + 1; m <= n.z; m++) if (!nodes[m].r && tagIn(' IMG PICTURE VIDEO ', nodes[m].t)) prom.push(m);
-			if (prom.length) {
-				markRemoved(nodes, i, 4);
-				for (const m of prom) {
-					nodes[m].r = 0;
-					for (let d = m + 1; d <= nodes[m].z; d++) if (nodes[d].r === 20) nodes[d].r = 0;
-					const old = nodes[nodes[m].p].s, p = old.indexOf(m);
-					if (p >= 0) old.splice(p, 1);
-					nodes[m].p = n.p;
-				}
-				if (pos >= 0) ps.splice(pos, 1, ...prom);
-			} else {
-				n.r = 3;
-				for (const s of n.s) if (typeof s === 'number') nodes[s].p = n.p;
-				if (pos >= 0) ps.splice(pos, 1, ...n.s);
-			}
+			markRemoved(nodes, i, 2);
 		}
 	});
 
@@ -1367,6 +1371,18 @@ export function runSingleReadRemovals(
 	}
 
 	return step('applyRemovals', () => {
+		if (hasBtnOps) {
+			for (let i = nodes.length - 1; i >= 1; i--) if (nodes[i].r === 1) nodes[i].e.remove();
+			for (let i = 1; i < nodes.length; i++) {
+				const rem = nodes[i].r;
+				if (rem === 4) {
+					const el = nodes[i].e, p = el.parentElement;
+					if (p) { for (const m of Array.from(el.querySelectorAll('img,picture,video'))) p.insertBefore(m, el); el.remove(); }
+				} else if (rem === 3) {
+					nodes[i].e.replaceWith(...Array.from(nodes[i].e.childNodes));
+				}
+			}
+		}
 		let sf = nodes[0].e.hasAttribute('data-callout') ? 32 : 0;
 		for (let i = nodes.length - 1; i >= 1; i--) {
 			const n = nodes[i], rem = n.r;
@@ -1380,16 +1396,8 @@ export function runSingleReadRemovals(
 				if ((n.f & 32) || n.e.hasAttribute('data-callout')) sf |= 32;
 				continue;
 			}
-			if (rem & 16) continue;
-			const el = n.e;
-			if (rem === 4) {
-				const p = el.parentElement;
-				if (p) { for (const m of Array.from(el.querySelectorAll('img,picture,video'))) p.insertBefore(m, el); el.remove(); }
-			} else if (rem === 3) {
-				el.replaceWith(...Array.from(el.childNodes));
-			} else {
-				el.remove();
-			}
+			if ((rem & 16) || (hasBtnOps && (rem === 1 || rem === 3 || rem === 4))) continue;
+			n.e.remove();
 		}
 		return sf;
 	});

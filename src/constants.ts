@@ -22,12 +22,11 @@ export const ENTRY_POINT_ELEMENTS = [
 	'#content',
 	'body' // ensures there is always a match
 ];
-export const ENTRY_POINT_ELEMENTS_JOINED = ENTRY_POINT_ELEMENTS.join(',');
 
 const wordSet = (s: string) => new Set(s.split(' '));
 
 export const MOBILE_WIDTH = 600;
-export const BLOCK_ELEMENTS = 'div section article main aside header footer nav content'.split(' ');
+const BLOCK_ELEMENTS = 'div section article main aside header footer nav content'.split(' ');
 export const BLOCK_ELEMENTS_SELECTOR = BLOCK_ELEMENTS.join(',');
 export const BLOCK_ELEMENTS_SET = new Set(BLOCK_ELEMENTS);
 
@@ -64,7 +63,7 @@ export const HIDDEN_EXACT_SKIP_SELECTOR = HIDDEN_EXACT_SKIP_SELECTORS.join(',');
 
 export const COMMENT_CONTAINER_SELECTOR = '[id="comments" i],[id="comment" i],.comments,.comment-list,.comments-section,[class*="comments-container" i]';
 
-export const EXACT_SELECTORS = [
+const EXACT_SELECTORS = [
 	// scripts, styles
 	'noscript',
 	'script:not([type^="math/"])',
