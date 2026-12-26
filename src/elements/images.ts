@@ -3,7 +3,7 @@
  */
 
 import { isElement, isTextNode } from '../utils';
-import { transferContent, parseHTML, serializeHTML, isDangerousUrl } from '../utils/dom';
+import { transferContent, parseHTML, serializeHTML, isDangerousUrl, hasVideoSource } from '../utils/dom';
 import { BLOCK_LEVEL_ELEMENTS } from '../constants';
 
 // Pre-compile regular expressions
@@ -377,7 +377,7 @@ function isImageElement(element: Element): boolean {
 }
 
 /**
- * Find the content images in a container, in document order. A <picture>
+ * Find images and playable videos in document order. A <picture>
  * counts as one image, and placeholders are skipped.
  */
 function findMainImages(element: Element): Element[] {
@@ -385,10 +385,13 @@ function findMainImages(element: Element): Element[] {
 		return [element];
 	}
 
-	const images = Array.from(element.querySelectorAll('picture, img')).filter(node =>
-		node.tagName.toLowerCase() === 'picture' ||
-		(!node.closest('picture') && !isPlaceholderImage(node))
-	);
+	const images = Array.from(element.querySelectorAll('picture, img, video')).filter(node => {
+		const tag = node.tagName.toLowerCase();
+		if (tag === 'video') return hasVideoSource(node);
+		if (tag === 'picture') return true;
+		const video = node.closest('video');
+		return !node.closest('picture') && !(video && hasVideoSource(video)) && !isPlaceholderImage(node);
+	});
 	if (images.length > 0) {
 		return images;
 	}

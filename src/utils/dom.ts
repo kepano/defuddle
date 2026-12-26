@@ -79,6 +79,25 @@ export function isDangerousUrl(url: string, allowInlineImage: boolean = true): b
 	return false;
 }
 
+/** A video without a usable source must not displace its fallback image. */
+export function hasVideoSource(video: Element): boolean {
+	const usable = (el: Element) => {
+		const src = el.getAttribute('src')?.trim();
+		return !!src && !isDangerousUrl(src, false);
+	};
+	return usable(video) || Array.from(video.children).some(child =>
+		child.tagName.toLowerCase() === 'source' && usable(child)
+	);
+}
+
+/** Some figures repeat the video's poster as an adjacent still for non-video readers. */
+export function isVideoPoster(img: Element): boolean {
+	const src = img.getAttribute('src');
+	return !!src && [img.previousElementSibling, img.nextElementSibling].some(video =>
+		video?.tagName.toLowerCase() === 'video' && video.getAttribute('poster') === src && hasVideoSource(video)
+	);
+}
+
 // Keep this list in sync with UNSAFE_ELEMENT_SELECTOR.
 const UNSAFE_ELEMENT_TAGS = new Set([
 	'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'FRAME', 'FRAMESET', 'OBJECT', 'EMBED', 'APPLET', 'BASE',
@@ -93,7 +112,7 @@ const UNSAFE_ELEMENT_SELECTOR =
 	'animate, set, animatemotion, animatetransform, animatecolor, discard, ' +
 	'animateMotion, animateTransform, animateColor, math title';
 
-const URL_ATTRIBUTES = new Set(['href', 'src', 'action', 'formaction', 'xlink:href']);
+const URL_ATTRIBUTES = new Set(['href', 'src', 'poster', 'action', 'formaction', 'xlink:href']);
 
 function isUnsafeElement(el: Element): boolean {
 	const tag = el.tagName.toUpperCase();
