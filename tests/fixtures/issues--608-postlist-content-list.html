@@ -1,0 +1,33 @@
+<!-- {"url":"https://example.com/engineering/background-workers"} -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Building Reliable Background Workers</title>
+</head>
+<body>
+<article>
+	<h1>Building Reliable Background Workers</h1>
+	<p>Asynchronous job queues absorb traffic spikes and keep request latency predictable, but they also introduce failure modes that synchronous request handlers rarely encounter. Workers can crash mid-task, lose network connectivity while holding a lease, or replay a message hours after the user expected a result.</p>
+	<p>Designing workers for reliability starts with making every handler safe to retry. Rather than assuming a queue will deliver each message exactly once, treat delivery as at-least-once and store an idempotency key alongside the domain mutation inside the same database transaction.</p>
+	<p>Operational visibility matters just as much as delivery semantics. Teams that track queue depth, oldest message age, and dead-letter counts catch silent regressions long before customers report missing emails or stalled exports. Structured logs carrying the job identifier make it straightforward to trace a single task across retries.</p>
+	<p>Before deploying a new worker pool to production, review the following checklist:</p>
+	<ul class="postList">
+		<li>Bound every outbound network call with an explicit connect and read timeout so a stalled upstream service cannot exhaust all worker threads.</li>
+		<li>Separate slow batch jobs from latency-sensitive tasks using dedicated queues, as documented in our <a href="https://example.com/docs/queues">queue guide</a>.</li>
+		<li>Persist dead-letter payloads along with the stack trace and attempt count so engineers can inspect and replay failed jobs safely.</li>
+	</ul>
+	<p>When rolling out a schema change that affects queued payloads, follow a two-step deployment order:</p>
+	<ol class="postList">
+		<li>Deploy worker code that accepts both the old and new payload fields before any producer writes the new format.</li>
+		<li>Update producers only after every running worker instance has been replaced with the backward-compatible build.</li>
+	</ol>
+	<p>Following these practices keeps background processing boring and recoverable even during partial infrastructure outages.</p>
+	<ul class="postlist">
+		<li><a href="https://example.com/engineering/rate-limiting">Rate Limiting Patterns</a></li>
+		<li><a href="https://example.com/engineering/connection-pools">Tuning Connection Pools</a></li>
+		<li><a href="https://example.com/engineering/graceful-shutdown">Graceful Shutdown in Production</a></li>
+	</ul>
+</article>
+</body>
+</html>

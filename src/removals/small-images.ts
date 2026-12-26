@@ -123,11 +123,11 @@ export function findSmallImages(doc: Document, debug: boolean): Set<string> {
 	return smallImages;
 }
 
-export function removeSmallImages(doc: Document, smallImages: Set<string>, debug: boolean) {
+export function removeSmallImages(root: Document | Element, smallImages: Set<string>, debug: boolean) {
 	let removedCount = 0;
 
 	['img', 'svg'].forEach(tag => {
-		const elements = doc.getElementsByTagName(tag);
+		const elements = root.getElementsByTagName(tag);
 		Array.from(elements).forEach(element => {
 			// Remove images with no source information at all (broken/empty images)
 			// or unresolvable base64 placeholder images (e.g. lazy-loaded images

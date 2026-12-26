@@ -39,6 +39,8 @@ In their book [A Pattern Language](https://en.wikipedia.org/wiki/A_Pattern_Langu
 
 ![A Pattern Language](https://maggieappleton.com-xanadu-patterns/_astro/patterns.D8-ibnKY_Z2ngng6.webp)
 
+The book outlined a number of solutions for architecture and urban planning design, but the theory has since (appropriately) taken on a life of its own.
+
 For example, the design pattern **A Place to Wait** asks that we create comfortable accommodation and ambient activity whenever someone needs to wait; benches, cafes, reading rooms, miniature playgrounds, three-reel slot machines (if we happen to be in the Las Vegas airport). This solves the problem of huddles of people awkwardly hovering in liminal space; near doorways, taking up sidewalks, anxiously waiting for delayed flights or dental operations or immigration investigations without anything to distract them from uncertain fates.
 
 Others like **Light on Two Sides of Every Room** and **Staircase as Stage** are fairly self-explanatory.

@@ -1,0 +1,30 @@
+<!-- {"url": "https://example.com/blog/button-noscript-picture"} -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<title>Inspecting Zoomable Figures - Example Lab</title>
+<meta name="author" content="Alex Rivera">
+</head>
+<body>
+<main>
+<article>
+<h1>Inspecting Zoomable Figures</h1>
+<div>
+<button type="button" aria-label="View image">
+<div style="position:relative">
+<img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4MDAiIGhlaWdodD0iNDUwIj48L3N2Zz4=" aria-hidden="true" alt="">
+<noscript>
+<picture>
+<source srcset="https://example.com/img/diagram-400.webp 400w, https://example.com/img/diagram-800.webp 800w" type="image/webp">
+<img src="https://example.com/img/diagram-800.png" alt="Architecture diagram">
+</picture>
+</noscript>
+</div>
+</button>
+</div>
+<p>Modern image components often wrap progressive images in a lightbox button while keeping the real picture element inside a noscript fallback so servers can stream lightweight placeholders before client hydration runs.</p>
+<p>When an extractor strips interactive buttons and noscript tags in a single pass, it must still hoist the real picture and image out of the button before discarding the noscript wrapper and any decorative aria-hidden placeholder images.</p>
+</article>
+</main>
+</body>
+</html>

@@ -1,5 +1,26 @@
 import { countWords, normalizeText } from './utils';
-import { isNodeBefore } from './utils/dom';
+
+function isNodeBefore(node: Node, other: Node): boolean {
+	if (node === other) return false;
+	const ancestors = (current: Node): Node[] => {
+		const path: Node[] = [];
+		for (let n: Node | null = current; n; n = n.parentNode) path.push(n);
+		return path;
+	};
+	const left = ancestors(node);
+	const right = ancestors(other);
+	if (left[left.length - 1] !== right[right.length - 1]) return false;
+	while (left.length && right.length && left[left.length - 1] === right[right.length - 1]) {
+		left.pop();
+		right.pop();
+	}
+	if (!left.length) return true;
+	if (!right.length) return false;
+	for (let sibling: Node | null = left[left.length - 1].nextSibling; sibling; sibling = sibling.nextSibling) {
+		if (sibling === right[right.length - 1]) return true;
+	}
+	return false;
+}
 
 const DATE_PATTERN = /(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*|\d{4}[-/]\d{1,2}[-/]\d{1,2})/i;
 const BYLINE_PATTERN = /^by\s+\S/i;

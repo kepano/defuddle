@@ -66,11 +66,13 @@ describe('degraded whole-<body> fallback', () => {
 	test('keeps successful content when later attempts fail', async () => {
 		const { default: Defuddle } = await import('../src/index');
 		const standardize = await import('../src/standardize');
-		const html = HTML.replace(PARA.repeat(8), PARA.repeat(2));
+		const shortBody = PARA + '<p>A concise second sentence adds enough genuine prose to keep this article just under fifty words.</p>';
+		const hiddenCandidate = '<div hidden><p>Hidden fallback candidate text with exactly thirty one words triggers the hidden retry path without outscoring the first successful extraction pass in this regression test case right here today yes indeed.</p></div>';
+		const html = HTML.replace(PARA.repeat(8), shortBody).replace('</footer>', `</footer>${hiddenCandidate}`);
 		const parse = () => new Defuddle(parseDocument(html, 'https://example.com/'), { url: 'https://example.com/' }).parse();
 		const clean = parse();
-		expect(clean.wordCount).toBeGreaterThanOrEqual(50);
-		expect(clean.wordCount).toBeLessThan(200);
+		expect(clean.wordCount).toBeGreaterThanOrEqual(35);
+		expect(clean.wordCount).toBeLessThan(50);
 
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 		const original = standardize.standardizeContent;

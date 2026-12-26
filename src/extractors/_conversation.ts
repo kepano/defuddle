@@ -22,8 +22,12 @@ export abstract class ConversationExtractor extends BaseExtractor {
 		container.appendChild(parseHTML(tempDoc, rawContentHtml));
 		tempDoc.body.appendChild(container);
 
-		// Run Defuddle on our formatted content
-		const defuddled = new Defuddle(tempDoc, { url: 'about:blank' }).parse();
+		// Run Defuddle on our formatted content (skip boilerplate removal on already-extracted turns)
+		const defuddled = new Defuddle(tempDoc, {
+			url: 'about:blank',
+			removeLowScoring: false,
+			removeContentPatterns: false,
+		}).parse();
 		const contentHtml = defuddled.content;
 
 		return {

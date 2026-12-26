@@ -15,9 +15,7 @@ import { standardizeCallouts } from './elements/callouts';
 import { extractLargestUrlFromSrcset } from './elements/images';
 import { ContentScorer, ContentScore } from './removals/scoring';
 import { findSmallImages, removeSmallImages } from './removals/small-images';
-import { removeHiddenElements } from './removals/hidden';
-import { removeBySelector } from './removals/selectors';
-import { removeByContentPattern, removeEyebrowLabel } from './removals/content-patterns';
+import { runSingleReadRemovals } from './removals/boilerplate-model';
 import { removeMetadataBlock } from './removals/metadata-block';
 import { getComputedStyle, countWords } from './utils';
 import { parseHTML, serializeHTML, decodeHTMLEntities, getClassName, classOrIdSelector, stripUnsafeElements } from './utils/dom';
@@ -104,43 +102,17 @@ export class Defuddle {
 	private _parseWithRetries(): DefuddleResponse | null {
 		const startTime = Date.now();
 
-		// Try first with default settings
+		// Try first with default settings; retry once if the initial pass threw
 		let result = this.parseInternal();
+		if (!result) {
+			result = this.parseInternal();
+		}
 		// Retry options don't reach site extractors, so their output can't change.
 		const fromExtractor = !!result?.extractorType;
 
-		// If result has very little content, try again without clutter removal
-		if (!fromExtractor && (result?.wordCount ?? 0) < 200) {
-			this._log('Initial parse returned very little content, trying again');
-			const retryResult = this.parseInternal({
-				removePartialSelectors: false
-			});
-
-			// Only use the retry if it produces significantly more content.
-			// A small increase likely means partial selectors correctly removed
-			// clutter (author blocks, related articles, etc.) from a short article.
-			// A large increase (2x+) suggests partial selectors were too aggressive.
-			if (retryResult && (!result || retryResult.wordCount > result.wordCount * 2)) {
-				this._log('Retry produced more content');
-				result = retryResult;
-			}
-		}
-
-		// If still very little content, the page may be an index/listing page
-		// or a page that reveals content at runtime from a hidden wrapper.
-		// Retry once with hidden-element removal disabled.
+		// If very little content was found, target the largest hidden subtree directly
+		// (e.g. pages that reveal article content at runtime from a hidden wrapper).
 		if (!fromExtractor && (result?.wordCount ?? 0) < 50) {
-			this._log('Still very little content, retrying without hidden-element removal');
-			const hiddenRetry = this.parseInternal({
-				removeHiddenElements: false
-			});
-			if (hiddenRetry && (!result || hiddenRetry.wordCount > result.wordCount * 2)) {
-				this._log('Hidden-element retry produced more content');
-				result = hiddenRetry;
-			}
-
-			// Try targeting the largest hidden subtree directly to avoid body-level
-			// leftovers (e.g. FPS counters) when hidden content is the real article.
 			let hiddenSelector: string | undefined;
 			try {
 				hiddenSelector = this.findLargestHiddenContentSelector();
@@ -151,7 +123,7 @@ export class Defuddle {
 				this._log('Retrying with hidden content selector:', hiddenSelector);
 				const hiddenSelectorRetry = this.parseInternal({
 					removeHiddenElements: false,
-					removePartialSelectors: false,
+					removeLowScoring: false,
 					contentSelector: hiddenSelector
 				});
 				if (hiddenSelectorRetry && (
@@ -166,21 +138,13 @@ export class Defuddle {
 					result = hiddenSelectorRetry;
 				}
 			}
-		}
-
-		// If still very little content, the page may be an index/listing page
-		// where card elements were scored as non-content or removed by partial
-		// selectors (e.g. "post-preview"). Retry with both disabled.
-		if (!fromExtractor && (result?.wordCount ?? 0) < 50) {
-			this._log('Still very little content, retrying without scoring/partial selectors (possible index page)');
-			const indexRetry = this.parseInternal({
-				removeLowScoring: false,
-				removePartialSelectors: false,
-				removeContentPatterns: false
-			});
-			if (indexRetry && (!result || indexRetry.wordCount > result.wordCount)) {
-				this._log('Index page retry produced more content');
-				result = indexRetry;
+			// Fallback when inline styles (opacity:0, visibility:hidden, display:none) hid the content
+			if ((result?.wordCount ?? 0) < 50) {
+				const noHiddenRetry = this.parseInternal({ removeHiddenElements: false });
+				if (noHiddenRetry && noHiddenRetry.wordCount >= 100 && noHiddenRetry.wordCount >= (result?.wordCount ?? 0) * 3) {
+					this._log('Retrying without hidden-element removal produced substantially more content');
+					result = noHiddenRetry;
+				}
 			}
 		}
 
@@ -717,7 +681,7 @@ export class Defuddle {
 			body.querySelectorAll(HIDDEN_EXACT_SKIP_SELECTOR)
 		).filter(el => {
 			const className = el.getAttribute('class') || '';
-			return !className.includes('math');
+			return !className.includes('math') && !el.closest('nav, footer, aside, [role="navigation"], [role="contentinfo"]');
 		});
 
 		let best: Element | null = null;
@@ -860,7 +824,7 @@ export class Defuddle {
 			if (!doProfile) return fn();
 			const t = performance.now();
 			const result = fn();
-			profile[name] = Math.round(performance.now() - t);
+			profile[name] = (profile[name] ?? 0) + Math.round(performance.now() - t);
 			return result;
 		};
 
@@ -980,7 +944,7 @@ export class Defuddle {
 			profileStep('applyMobileStyles', () => this.applyMobileStyles(clone, mobileStyles));
 
 			// Find main content
-			const mainContent = profileStep('findMainContent', (): Element | null => {
+			let mainContent = profileStep('findMainContent', (): Element | null => {
 				let found: Element | null = null;
 				if (options.contentSelector) {
 					try {
@@ -1057,63 +1021,20 @@ export class Defuddle {
 			// Remove small images
 			profileStep('removeSmallImages', () => {
 				if (options.removeSmallImages) {
-					removeSmallImages(clone, smallImages, this.debug);
+					removeSmallImages(mainContent!, smallImages, this.debug);
 				}
 			});
 
-			// Remove hidden elements using computed styles
-			profileStep('removeHiddenElements', () => {
-				if (options.removeHiddenElements) {
-					removeHiddenElements(clone, this.debug, debugRemovals);
-				}
-			});
-
-			// Remove "eyebrow" category labels before selector removal — these
-			// are anchored on the first <h1>, which some sites strip via class
-			// (e.g. Substack's .post-title) in the selector phase.
-			profileStep('removeEyebrowLabel', () => {
-				if (options.removeContentPatterns && mainContent) {
-					removeEyebrowLabel(mainContent!, this.debug, debugRemovals);
-				}
-			});
-
-			// Remove clutter using selectors — deterministic removal of known
-			// non-content elements (nav, footer, .sidebar, etc.) by class/id.
-			// Runs before scoring so the heuristic scorer sees a cleaner DOM.
-			profileStep('removeBySelector', () => {
-				if (options.removeExactSelectors || options.removePartialSelectors) {
-					removeBySelector(
-						clone,
-						this.debug,
-						options.removeExactSelectors,
-						options.removePartialSelectors,
-						mainContent!,
-						debugRemovals,
-						options.removeHiddenElements === false
-					);
-				}
-			});
-
-			// Remove non-content blocks by scoring — heuristic removal based
-			// on link density, text ratios, and navigation indicators.
-			profileStep('removeLowScoring', () => {
-				if (options.removeLowScoring) {
-					ContentScorer.scoreAndRemove(clone, this.debug, debugRemovals, mainContent!);
-				}
-			});
-
-			// Remove elements by content patterns (read time, boilerplate, article cards)
-			profileStep('removeByContentPattern', () => {
-				if (options.removeContentPatterns && mainContent) {
-					const url = this.options.url || this.doc.URL || '';
-					removeByContentPattern(mainContent!, this.debug, url, metadata.title || '', metadata.description || '', debugRemovals);
-				}
-			});
+			// Single-read, single-mutation removal pipeline
+			const survivingFlags = runSingleReadRemovals(
+				mainContent!, options, url || '', metadata.title || '', metadata.description || '',
+				Boolean(this._pipelineExtractor), this.debug, debugRemovals, doProfile ? profileStep : undefined
+			);
 
 			// Normalize the main content
 			profileStep('standardizeContent', () => {
 				if (options.standardize) {
-					standardizeContent(mainContent!, metadata, this.doc, this.debug, doProfile ? profile : undefined);
+					standardizeContent(mainContent!, metadata, this.doc, this.debug, doProfile ? profile : undefined, survivingFlags);
 				}
 			});
 
@@ -1288,28 +1209,37 @@ export class Defuddle {
 	}
 
 	private findMainContent(doc: Document): Element | null {
-		// Find all potential content containers
-		const candidates: { element: Element; score: number; selectorIndex: number }[] = [];
-
-		ENTRY_POINT_ELEMENTS.forEach((selector, index) => {
-			const elements = doc.querySelectorAll(selector);
-			elements.forEach(element => {
-				// Base score from selector priority (earlier = higher)
-				let score = (ENTRY_POINT_ELEMENTS.length - index) * 40;
-
-				// Add score based on content analysis
-				score += ContentScorer.scoreElement(element);
-
-				candidates.push({ element, score, selectorIndex: index });
-			});
-		});
-
-		if (candidates.length === 0) {
-			// Fall back to scoring block elements
+		const matched = Array.from(doc.querySelectorAll(ENTRY_POINT_ELEMENTS.join(',')));
+		if (matched.length === 0) {
 			return this.findContentByScoring(doc);
 		}
 
-		// Sort by score descending
+		// Fast path: only one candidate (e.g. just <body>) — skip scoring unless debugging
+		if (matched.length === 1 && !this.debug) {
+			const sole = matched[0];
+			if (sole.tagName.toLowerCase() === 'body') {
+				return this.findTableBasedContent(doc) || sole;
+			}
+			return sole;
+		}
+
+		const root = doc.body || doc.documentElement;
+		const statsIndex = root ? ContentScorer.buildIndex(root, new Set(matched)) : undefined;
+		const candidates: { element: Element; score: number; selectorIndex: number }[] = [];
+
+		for (const element of matched) {
+			const baseScore = ContentScorer.scoreElement(element, statsIndex?.get(element));
+			for (let index = 0; index < ENTRY_POINT_ELEMENTS.length; index++) {
+				if (element.matches(ENTRY_POINT_ELEMENTS[index])) {
+					candidates.push({
+						element,
+						score: (ENTRY_POINT_ELEMENTS.length - index) * 40 + baseScore,
+						selectorIndex: index,
+					});
+				}
+			}
+		}
+
 		candidates.sort((a, b) => b.score - a.score);
 
 		if (this.debug) {
@@ -1320,50 +1250,28 @@ export class Defuddle {
 			})));
 		}
 
-		// If we only matched body, try table-based detection
 		if (candidates.length === 1 && candidates[0].element.tagName.toLowerCase() === 'body') {
 			const tableContent = this.findTableBasedContent(doc);
-			if (tableContent) {
-				return tableContent;
-			}
+			if (tableContent) return tableContent;
 		}
 
-		// If the top candidate contains a child candidate that matched a
-		// higher-priority selector, prefer the most specific (deepest) child.
-		// This prevents e.g. <main> from winning over a contained <article>
-		// just because sibling noise inflates the parent's content score.
-		// Only prefer the child if it has meaningful content (>50 words),
-		// otherwise it may be an empty card element (e.g. related article cards).
-		// Skip this when the parent contains multiple children matching the
-		// same selector — that indicates a listing/portfolio page where the
-		// parent is the real content container.
 		const top = candidates[0];
 		let best = top;
 		for (let i = 1; i < candidates.length; i++) {
 			const child = candidates[i];
-			const childWords = countWords(child.element.textContent || '');
+			const childWords = statsIndex?.get(child.element)?.[0] ?? countWords(child.element.textContent || '');
 			if (child.selectorIndex < best.selectorIndex && best.element.contains(child.element) && childWords > 50) {
-				// Count how many candidates share this selector index inside
-				// the top element. Use top (not best) as the stable reference
-				// so the check isn't affected by earlier iterations.
 				let siblingsAtIndex = 0;
 				for (const c of candidates) {
 					if (c.selectorIndex === child.selectorIndex && top.element.contains(c.element)) {
 						if (++siblingsAtIndex > 1) break;
 					}
 				}
-				if (siblingsAtIndex > 1) {
-					// Multiple articles/cards inside the parent — it's a listing page
-					continue;
-				}
+				if (siblingsAtIndex > 1) continue;
 				best = child;
 			}
 		}
-		if (best !== top) {
-			return best.element;
-		}
-
-		return top.element;
+		return best.element;
 	}
 
 	private findTableBasedContent(doc: Document): Element | null {
@@ -1371,7 +1279,7 @@ export class Defuddle {
 		const tables = Array.from(doc.getElementsByTagName('table'));
 		const hasTableLayout = tables.some(table => {
 			const width = parseInt(table.getAttribute('width') || '0');
-			const style = this.getComputedStyle(table);
+			const style = getComputedStyle(table);
 			const tableClass = getClassName(table).toLowerCase();
 			return width > 400 ||
 				(style?.width?.includes('px') && parseInt(style.width) > 400) ||
@@ -1443,10 +1351,6 @@ export class Defuddle {
 		}
 
 		return parts.join(' > ');
-	}
-
-	private getComputedStyle(element: Element): CSSStyleDeclaration | null {
-		return getComputedStyle(element);
 	}
 
 	// Move footnote sections that live outside the main content element into it.
