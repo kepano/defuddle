@@ -20,7 +20,7 @@ import { removeBySelector } from './removals/selectors';
 import { removeByContentPattern, removeEyebrowLabel } from './removals/content-patterns';
 import { removeMetadataBlock } from './removals/metadata-block';
 import { getComputedStyle, countWords } from './utils';
-import { parseHTML, serializeHTML, decodeHTMLEntities, getClassName, classOrIdSelector, stripUnsafeElements } from './utils/dom';
+import { parseHTML, serializeHTML, decodeHTMLEntities, getClassName, classOrIdSelector, stripUnsafeElements, isVideoPoster } from './utils/dom';
 
 interface StyleChange {
 	selector: string;
@@ -366,8 +366,13 @@ export class Defuddle {
 	 */
 	private _deduplicateImages(body: Element): void {
 		for (const figure of body.querySelectorAll('figure')) {
-			const figImgs = Array.from(figure.querySelectorAll('img'))
-				.filter(img => !img.closest('noscript') && img.parentElement);
+			const figImgs = Array.from(figure.querySelectorAll('img')).filter(img => {
+				if (isVideoPoster(img)) {
+					img.remove();
+					return false;
+				}
+				return !img.closest('noscript') && img.parentElement;
+			});
 			if (figImgs.length < 2) continue;
 
 			// A copy has the same file name apart from size words, and the same

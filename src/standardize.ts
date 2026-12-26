@@ -497,6 +497,7 @@ function stripUnwantedAttributes(element: Element, debug: boolean, extractorOutp
 
 			// Special cases for preserving specific attributes
 			if (
+				(tag === 'video' && (attrName === 'poster' || attrName === 'muted' || attrName === 'loop')) ||
 				// Preserve footnote IDs
 				(attrName === 'id' && (
 					attrValue.startsWith('fnref:') || // Footnote reference
