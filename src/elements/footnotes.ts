@@ -105,6 +105,7 @@ const INLINE_REF_EXTRACTORS: Array<{ selector: string; extract: (el: any) => str
 class FootnoteHandler {
 	private doc: any;
 	private pendingRemovals: any[] = [];
+	private hadFootnoteLists = false;
 	// References already pointing at a collected footnote, so matching must skip them.
 	private createdRefs = new Set<any>();
 
@@ -215,6 +216,7 @@ class FootnoteHandler {
 	collectFootnotes(element: any): FootnoteCollection {
 		const state: CollectState = { footnotes: {}, processedIds: new Set(), count: 1 };
 		const footnoteLists = element.querySelectorAll(FOOTNOTE_LIST_SELECTORS);
+		if (footnoteLists.length > 0) this.hadFootnoteLists = true;
 		footnoteLists.forEach((list: any) => {
 			// Wikidot uses div.footnotes-footer containing div.footnote-footer children
 			if (list.matches('div.footnotes-footer')) {
@@ -324,15 +326,15 @@ class FootnoteHandler {
 			});
 		});
 
+		const hasHashLink = state.count === 1 && Boolean(element.querySelector('a[href*="#"]'));
 		const fallbacks = [
 			this.tryDataTypeFootnotes,
-			this.tryGenericIdDetection,
-			this.tryWordExport,
+			...(hasHashLink ? [this.tryGenericIdDetection, this.tryWordExport] : []),
 			this.tryGoogleDocs,
 			this.tryLabeledSection,
 			this.tryLooseFootnotes,
 			this.tryClassFootnote,
-			this.tryBrSeparatedFootnotes,
+			...(hasHashLink ? [this.tryBrSeparatedFootnotes] : []),
 		];
 		for (const fallback of fallbacks) {
 			if (state.count > 1) break;
@@ -1272,13 +1274,16 @@ class FootnoteHandler {
 		this.mergeFootnotes(footnotes, this.collectSidenotesColumn(element), sidenotes);
 		this.mergeFootnotes(footnotes, this.collectAsideFootnotes(element), sidenotes);
 
-		const footnoteInlineReferences = element.querySelectorAll(FOOTNOTE_INLINE_REFERENCES);
 		const supGroups = new Map();
 
 		const footnotesByOriginalId = new Map<string, [string, FootnoteData]>();
 		Object.entries(footnotes).forEach(([num, data]) => {
 			footnotesByOriginalId.set(data.originalId.toLowerCase(), [num, data]);
 		});
+
+		const footnoteInlineReferences = footnotesByOriginalId.size > 0
+			? element.querySelectorAll(FOOTNOTE_INLINE_REFERENCES)
+			: [];
 
 		footnoteInlineReferences.forEach((el: any) => {
 			if (!el || !el.parentNode) return;
@@ -1423,7 +1428,9 @@ class FootnoteHandler {
 			orderedList.appendChild(this.createFootnoteItem(parseInt(number), data.content, data.refs));
 		});
 
-		element.querySelectorAll(FOOTNOTE_LIST_SELECTORS).forEach((list: any) => list.remove());
+		if (this.hadFootnoteLists) {
+			element.querySelectorAll(FOOTNOTE_LIST_SELECTORS).forEach((list: any) => list.remove());
+		}
 		this.pendingRemovals.forEach((el: any) => { if (el.parentNode) el.remove(); });
 
 		removeOrphanedDividers(element);

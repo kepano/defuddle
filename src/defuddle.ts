@@ -7,7 +7,8 @@ import {
 	MOBILE_WIDTH,
 	BLOCK_ELEMENTS_SELECTOR,
 	HIDDEN_EXACT_SKIP_SELECTOR,
-	ENTRY_POINT_ELEMENTS
+	ENTRY_POINT_ELEMENTS,
+	ENTRY_POINT_ELEMENTS_JOINED
 } from './constants';
 import { standardizeContent, standardizeExtractorOutput } from './standardize';
 import { standardizeFootnotes, FOOTNOTE_SECTION_RE } from './elements/footnotes';
@@ -15,10 +16,7 @@ import { standardizeCallouts } from './elements/callouts';
 import { extractLargestUrlFromSrcset } from './elements/images';
 import { ContentScorer, ContentScore } from './removals/scoring';
 import { findSmallImages, removeSmallImages } from './removals/small-images';
-import { removeHiddenElements } from './removals/hidden';
-import { removeBySelector } from './removals/selectors';
-import { removeByContentPattern } from './removals/content-patterns';
-import { removeBoilerplate, isBoilerplateModelEnabled } from './removals/boilerplate-model';
+import { runSingleReadRemovals } from './removals/boilerplate-model';
 import { removeMetadataBlock } from './removals/metadata-block';
 import { getComputedStyle, countWords } from './utils';
 import { parseHTML, serializeHTML, decodeHTMLEntities, getClassName, classOrIdSelector, stripUnsafeElements } from './utils/dom';
@@ -1028,68 +1026,16 @@ export class Defuddle {
 				}
 			});
 
-			// Remove hidden elements using computed styles
-			profileStep('removeHiddenElements', () => {
-				if (options.removeHiddenElements) {
-					removeHiddenElements(mainContent!, this.debug, debugRemovals);
-				}
-			});
-
-			// Remove deterministic exact-selector clutter first, then snapshot
-			// mainContent so boilerplate over-removals recover in one pass.
-			profileStep('removeBySelector', () => {
-				if (options.removeExactSelectors) {
-					removeBySelector(mainContent!, this.debug, mainContent!, debugRemovals, options.removeHiddenElements === false);
-				}
-			});
-
-			const runBoilerplateModel = Boolean(
-				options.removePartialSelectors && options.removeLowScoring && options.removeContentPatterns
+			// Single-read, single-mutation removal pipeline
+			const survivingFlags = runSingleReadRemovals(
+				mainContent!, options, url || '', metadata.title || '', metadata.description || '',
+				Boolean(this._pipelineExtractor), this.debug, debugRemovals, doProfile ? profileStep : undefined
 			);
-			const wordsPostExact = countWords(mainContent.textContent || '');
-			const debugCountPostExact = debugRemovals.length;
-			const postExactSnap = !this._pipelineExtractor && wordsPostExact > 0 &&
-				(options.removeContentPatterns || (runBoilerplateModel && isBoilerplateModelEnabled()))
-				? mainContent.cloneNode(true) as Element
-				: null;
-
-			profileStep('removeContentPatterns', () => {
-				if (options.removeContentPatterns) {
-					removeByContentPattern(mainContent!, {
-						url: url || '',
-						title: metadata.title || '',
-						description: metadata.description || '',
-						debug: this.debug,
-						debugRemovals,
-					});
-				}
-			});
-
-			profileStep('removeBoilerplate', () => {
-				if (runBoilerplateModel) {
-					removeBoilerplate(mainContent!, {
-						debug: this.debug,
-						debugRemovals,
-						url: url || '',
-						title: metadata.title || '',
-					});
-				}
-			});
-
-			// Index/listing page recovery: if removals left < 50 words and the
-			// pre-boilerplate snapshot had more words, restore the snapshot.
-			if (postExactSnap) {
-				const wordsAfterAll = countWords(mainContent.textContent || '');
-				if (wordsAfterAll < 50 && wordsPostExact > wordsAfterAll) {
-					mainContent = postExactSnap;
-					debugRemovals.length = debugCountPostExact;
-				}
-			}
 
 			// Normalize the main content
 			profileStep('standardizeContent', () => {
 				if (options.standardize) {
-					standardizeContent(mainContent!, metadata, this.doc, this.debug, doProfile ? profile : undefined);
+					standardizeContent(mainContent!, metadata, this.doc, this.debug, doProfile ? profile : undefined, survivingFlags);
 				}
 			});
 
@@ -1264,28 +1210,37 @@ export class Defuddle {
 	}
 
 	private findMainContent(doc: Document): Element | null {
-		// Find all potential content containers
-		const candidates: { element: Element; score: number; selectorIndex: number }[] = [];
-
-		ENTRY_POINT_ELEMENTS.forEach((selector, index) => {
-			const elements = doc.querySelectorAll(selector);
-			elements.forEach(element => {
-				// Base score from selector priority (earlier = higher)
-				let score = (ENTRY_POINT_ELEMENTS.length - index) * 40;
-
-				// Add score based on content analysis
-				score += ContentScorer.scoreElement(element);
-
-				candidates.push({ element, score, selectorIndex: index });
-			});
-		});
-
-		if (candidates.length === 0) {
-			// Fall back to scoring block elements
+		const matched = Array.from(doc.querySelectorAll(ENTRY_POINT_ELEMENTS_JOINED));
+		if (matched.length === 0) {
 			return this.findContentByScoring(doc);
 		}
 
-		// Sort by score descending
+		// Fast path: only one candidate (e.g. just <body>) — skip scoring unless debugging
+		if (matched.length === 1 && !this.debug) {
+			const sole = matched[0];
+			if (sole.tagName.toLowerCase() === 'body') {
+				return this.findTableBasedContent(doc) || sole;
+			}
+			return sole;
+		}
+
+		const root = doc.body || doc.documentElement;
+		const statsIndex = root ? ContentScorer.buildIndex(root, new Set(matched)) : undefined;
+		const candidates: { element: Element; score: number; selectorIndex: number }[] = [];
+
+		for (const element of matched) {
+			const baseScore = ContentScorer.scoreElement(element, statsIndex?.get(element));
+			for (let index = 0; index < ENTRY_POINT_ELEMENTS.length; index++) {
+				if (element.matches(ENTRY_POINT_ELEMENTS[index])) {
+					candidates.push({
+						element,
+						score: (ENTRY_POINT_ELEMENTS.length - index) * 40 + baseScore,
+						selectorIndex: index,
+					});
+				}
+			}
+		}
+
 		candidates.sort((a, b) => b.score - a.score);
 
 		if (this.debug) {
@@ -1296,50 +1251,28 @@ export class Defuddle {
 			})));
 		}
 
-		// If we only matched body, try table-based detection
 		if (candidates.length === 1 && candidates[0].element.tagName.toLowerCase() === 'body') {
 			const tableContent = this.findTableBasedContent(doc);
-			if (tableContent) {
-				return tableContent;
-			}
+			if (tableContent) return tableContent;
 		}
 
-		// If the top candidate contains a child candidate that matched a
-		// higher-priority selector, prefer the most specific (deepest) child.
-		// This prevents e.g. <main> from winning over a contained <article>
-		// just because sibling noise inflates the parent's content score.
-		// Only prefer the child if it has meaningful content (>50 words),
-		// otherwise it may be an empty card element (e.g. related article cards).
-		// Skip this when the parent contains multiple children matching the
-		// same selector — that indicates a listing/portfolio page where the
-		// parent is the real content container.
 		const top = candidates[0];
 		let best = top;
 		for (let i = 1; i < candidates.length; i++) {
 			const child = candidates[i];
-			const childWords = countWords(child.element.textContent || '');
+			const childWords = statsIndex?.get(child.element)?.[0] ?? countWords(child.element.textContent || '');
 			if (child.selectorIndex < best.selectorIndex && best.element.contains(child.element) && childWords > 50) {
-				// Count how many candidates share this selector index inside
-				// the top element. Use top (not best) as the stable reference
-				// so the check isn't affected by earlier iterations.
 				let siblingsAtIndex = 0;
 				for (const c of candidates) {
 					if (c.selectorIndex === child.selectorIndex && top.element.contains(c.element)) {
 						if (++siblingsAtIndex > 1) break;
 					}
 				}
-				if (siblingsAtIndex > 1) {
-					// Multiple articles/cards inside the parent — it's a listing page
-					continue;
-				}
+				if (siblingsAtIndex > 1) continue;
 				best = child;
 			}
 		}
-		if (best !== top) {
-			return best.element;
-		}
-
-		return top.element;
+		return best.element;
 	}
 
 	private findTableBasedContent(doc: Document): Element | null {

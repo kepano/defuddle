@@ -1,6 +1,5 @@
 import {
 	BLOCK_ELEMENTS_SET,
-	BLOCK_ELEMENTS_SELECTOR,
 	BLOCK_LEVEL_ELEMENTS,
 	PRESERVE_ELEMENTS,
 	INLINE_ELEMENTS,
@@ -20,7 +19,7 @@ import { wrapRawLatexDelimiters, extractLatexFromImageSrc, LOOKS_LIKE_LATEX_RE }
 import { codeBlockRules } from './elements/code';
 import { headingRules, removePermalinkAnchors, isPermalinkAnchor } from './elements/headings';
 import { imageRules } from './elements/images';
-import { isElement, isTextNode, isSVGElement, getComputedStyle, logDebug, normalizeText, TITLE_SEP_RE } from './utils';
+import { isElement, isTextNode, isSVGElement, getWindow, logDebug, normalizeText, TITLE_SEP_RE } from './utils';
 import { transferContent, isDirectTableChild, getClassName } from './utils/dom';
 import { isExtractorClass } from './utils/comments';
 
@@ -177,7 +176,7 @@ export function standardizeExtractorOutput(element: Element, debug: boolean = fa
 	stripExtraBrElements(element);
 }
 
-export function standardizeContent(element: Element, metadata: DefuddleMetadata, doc: Document, debug: boolean = false, subProfile?: Record<string, number>): void {
+export function standardizeContent(element: Element, metadata: DefuddleMetadata, doc: Document, debug: boolean = false, subProfile?: Record<string, number>, survivingFlags: number = ~0): void {
 	_debug = debug;
 
 	const step = subProfile
@@ -193,23 +192,23 @@ export function standardizeContent(element: Element, metadata: DefuddleMetadata,
 	step('standardizeSpaces', () => standardizeSpaces(element));
 	step('removeHtmlComments', () => removeHtmlComments(element));
 	step('standardizeHeadings', () => standardizeHeadings(element, metadata.title, doc, metadata.site));
-	step('wrapPreformattedCode', () => wrapPreformattedCode(element, doc));
-	step('standardizeElements', () => standardizeElements(element, doc, subProfile));
-	step('resolveSvgColors', () => resolveSvgColors(element, doc));
+	if (survivingFlags & 4) step('wrapPreformattedCode', () => wrapPreformattedCode(element, doc));
+	step('standardizeElements', () => standardizeElements(element, doc, subProfile, survivingFlags));
+	if (survivingFlags & 1) step('resolveSvgColors', () => resolveSvgColors(element, doc));
 
 	if (!debug) {
-		step('replaceCustomElements', () => replaceCustomElements(element, doc));
+		if (survivingFlags & 16) step('replaceCustomElements', () => replaceCustomElements(element, doc));
 		step('convertDataAsSpans', () => convertDataAsSpans(element, doc));
 		step('convertBlockSpans', () => convertBlockSpans(element, doc));
-		step('unwrapLayoutTables', () => unwrapLayoutTables(element));
-		step('flattenWrapperElements[1]', () => flattenWrapperElements(element, doc));
+		if (survivingFlags & 2) step('unwrapLayoutTables', () => unwrapLayoutTables(element));
+		step('flattenWrapperElements[1]', () => flattenWrapperElements(element, doc, Boolean(survivingFlags & 32)));
 		step('removePermalinkAnchors', () => removePermalinkAnchors(element));
 		step('stripUnwantedAttributes', () => stripUnwantedAttributes(element, debug));
 		step('unwrapBareSpans', () => unwrapBareSpans(element));
 
 		step('unwrapSpecialLinks', () => {
 			// Unwrap links inside inline code — markdown can't render links in backtick code
-			Array.from(element.querySelectorAll('code a')).forEach(unwrapElement);
+			if (survivingFlags & 4) Array.from(element.querySelectorAll('code a')).forEach(unwrapElement);
 			// Unwrap javascript: links — keep text, remove the link
 			Array.from(element.querySelectorAll('a[href^="javascript:"]')).forEach(unwrapElement);
 			// Restructure links that wrap block content containing a heading (e.g. article cards).
@@ -243,7 +242,7 @@ export function standardizeContent(element: Element, metadata: DefuddleMetadata,
 		step('removeEmptyElements', () => removeEmptyElements(element));
 		step('removeTrailingHeadings', () => removeTrailingHeadings(element));
 		step('removeOrphanedDividers[1]', () => removeOrphanedDividers(element));
-		step('flattenWrapperElements[2]', () => flattenWrapperElements(element, doc));
+		step('flattenWrapperElements[2]', () => flattenWrapperElements(element, doc, Boolean(survivingFlags & 32)));
 		step('removeOrphanedDividers[2]', () => removeOrphanedDividers(element));
 		step('stripExtraBrElements', () => stripExtraBrElements(element));
 		step('removeEmptyLines', () => removeEmptyLines(element, doc, keepsSpaceBeforeHighPunctuation(metadata.language)));
@@ -498,19 +497,19 @@ function filterExtractorClasses(value: string): string {
 function stripUnwantedAttributes(element: Element, debug: boolean, extractorOutput: boolean = false): void {
 	let attributeCount = 0;
 
-	const processElement = (el: Element) => {
-		// SVG elements: preserve all rendering attributes but strip class
-		// (CSS is no longer available, so classes serve no purpose)
-		if (isSVGElement(el)) {
+	const processElement = (el: Element, inSvg: boolean) => {
+		const tag = el.tagName.toLowerCase();
+		const isSvg = inSvg || tag === 'svg' || el.namespaceURI === 'http://www.w3.org/2000/svg';
+		if (isSvg) {
 			if (!debug && el.hasAttribute('class')) {
 				el.removeAttribute('class');
 				attributeCount++;
 			}
+			for (let c = el.firstElementChild; c; c = c.nextElementSibling) processElement(c, true);
 			return;
 		}
 
 		const attributes = Array.from(el.attributes);
-		const tag = el.tagName.toLowerCase();
 		
 		attributes.forEach(attr => {
 			const attrName = attr.name.toLowerCase();
@@ -568,10 +567,11 @@ function stripUnwantedAttributes(element: Element, debug: boolean, extractorOutp
 				}
 			}
 		});
+
+		for (let c = el.firstElementChild; c; c = c.nextElementSibling) processElement(c, false);
 	};
 
-	processElement(element);
-	element.querySelectorAll('*').forEach(processElement);
+	processElement(element, isSVGElement(element));
 
 	logDebug(_debug, 'Stripped attributes:', attributeCount);
 }
@@ -1240,6 +1240,9 @@ function removeEmptyLines(element: Element, doc: Document, keepSpaceBeforeHighPu
 		}
 	};
 
+	const win = getWindow(element.ownerDocument);
+	const hasCS = Boolean(win && typeof win.getComputedStyle === 'function');
+
 	// Second pass: clean up empty elements and normalize spacing
 	const cleanupEmptyElements = (node: Node) => {
 		if (!isElement(node)) return;
@@ -1251,15 +1254,17 @@ function removeEmptyLines(element: Element, doc: Document, keepSpaceBeforeHighPu
 		}
 
 		// Process children first (depth-first)
-		Array.from(node.childNodes)
-			.filter(isElement)
-			.forEach(cleanupEmptyElements);
+		for (let child = node.firstElementChild; child; ) {
+			const next = child.nextElementSibling;
+			cleanupEmptyElements(child);
+			child = next;
+		}
 
 		// Then normalize this element's whitespace
 		node.normalize(); // Combine adjacent text nodes
 
 		// Special handling for block elements
-		const isBlockElement = getComputedStyle(node)?.display === 'block';
+		const isBlockElement = hasCS && win!.getComputedStyle(node)?.display === 'block';
 		
 		// Remove whitespace-only text nodes at start/end
 		const whitespacePattern = isBlockElement ? /^[\n\r\t \u200C\u200B\u200D\u200E\u200F\uFEFF\xA0]*$/ : /^[\n\r\t\u200C\u200B\u200D\u200E\u200F\uFEFF]*$/;
@@ -1340,7 +1345,7 @@ function removeEmptyLines(element: Element, doc: Document, keepSpaceBeforeHighPu
 	});
 }
 
-function standardizeElements(element: Element, doc: Document, subProfile?: Record<string, number>): void {
+function standardizeElements(element: Element, doc: Document, subProfile?: Record<string, number>, sf: number = ~0): void {
 	let processedCount = 0;
 	const stepSE = subProfile
 		? <T>(name: string, fn: () => T): T => {
@@ -1359,7 +1364,7 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 	// Convert images from LaTeX rendering services into <math> elements.
 	// Uses URL-based heuristics (not domain allowlists) to detect encoded LaTeX,
 	// then falls back to alt text containing LaTeX commands.
-	stepSE('convertLatexImages', () => {
+	if (sf & 8) stepSE('convertLatexImages', () => {
 		for (const img of Array.from(element.querySelectorAll('img[src]'))) {
 			const src = img.getAttribute('src');
 			if (!src) continue;
@@ -1414,14 +1419,14 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 	// as a highlight container. After codeBlockRules transforms the inner <pre>, the outer
 	// <code> still wraps it, producing <code><pre><code>...</code></pre></code> instead of
 	// the standard <pre><code>...</code></pre>.
-	Array.from(element.querySelectorAll('code > pre')).forEach(pre => {
+	if (sf & 4) Array.from(element.querySelectorAll('code > pre')).forEach(pre => {
 		const outerCode = pre.parentElement;
 		if (!outerCode || outerCode.tagName !== 'CODE') return;
 		outerCode.replaceWith(pre);
 	});
 
 	// arXiv LaTeXML: Convert equation tables to <math> elements before attribute stripping
-	const equationTables = Array.from(element.querySelectorAll('table.ltx_equation, table.ltx_eqn_table, table.ltx_equationgroup'));
+	const equationTables = (sf & 2) ? Array.from(element.querySelectorAll('table.ltx_equation, table.ltx_eqn_table, table.ltx_equationgroup')) : [];
 	const hasPresentationalMathContent = (mathEl: Element): boolean => {
 		const isPresentationalNode = (node: Node): boolean => {
 			if (isTextNode(node)) return Boolean(node.textContent?.trim());
@@ -1496,47 +1501,49 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 	});
 
 	// Remove tables with no text and no media in any cell
-	for (const table of Array.from(element.querySelectorAll('table'))) {
-		if (!table.parentNode) continue;
-		const cells = table.querySelectorAll('td, th');
-		if (cells.length > 0
-			&& Array.from(cells).every(cell => !(cell.textContent || '').trim())
-			&& !table.querySelector('img, picture, video, audio, iframe, svg, math')) {
-			table.remove();
-			processedCount++;
-		}
-	}
-
-	// Unwrap single-column layout tables (used for styling/positioning, not data)
-	const tables = Array.from(element.querySelectorAll('table'));
-	tables.forEach(table => {
-		if (!table.parentNode) return;
-
-		const directCells = Array.from(table.querySelectorAll('td, th'))
-			.filter(cell => isDirectTableChild(cell, table));
-
-		// Skip data tables that have direct header cells
-		if (directCells.some(cell => cell.tagName === 'TH')) return;
-
-		const directRows = Array.from(table.querySelectorAll('tr'))
-			.filter(row => isDirectTableChild(row, table));
-		if (directRows.length === 0) return;
-
-		// Check that every row has at most one direct cell
-		const isSingleColumn = directRows.every(tr =>
-			directCells.filter(cell => cell.parentNode === tr).length <= 1
-		);
-		if (!isSingleColumn) return;
-
-		const fragment = doc.createDocumentFragment();
-		directCells.forEach(cell => {
-			while (cell.firstChild) {
-				fragment.appendChild(cell.firstChild);
+	if (sf & 2) {
+		for (const table of Array.from(element.querySelectorAll('table'))) {
+			if (!table.parentNode) continue;
+			const cells = table.querySelectorAll('td, th');
+			if (cells.length > 0
+				&& Array.from(cells).every(cell => !(cell.textContent || '').trim())
+				&& !table.querySelector('img, picture, video, audio, iframe, svg, math')) {
+				table.remove();
+				processedCount++;
 			}
+		}
+
+		// Unwrap single-column layout tables (used for styling/positioning, not data)
+		const tables = Array.from(element.querySelectorAll('table'));
+		tables.forEach(table => {
+			if (!table.parentNode) return;
+
+			const directCells = Array.from(table.querySelectorAll('td, th'))
+				.filter(cell => isDirectTableChild(cell, table));
+
+			// Skip data tables that have direct header cells
+			if (directCells.some(cell => cell.tagName === 'TH')) return;
+
+			const directRows = Array.from(table.querySelectorAll('tr'))
+				.filter(row => isDirectTableChild(row, table));
+			if (directRows.length === 0) return;
+
+			// Check that every row has at most one direct cell
+			const isSingleColumn = directRows.every(tr =>
+				directCells.filter(cell => cell.parentNode === tr).length <= 1
+			);
+			if (!isSingleColumn) return;
+
+			const fragment = doc.createDocumentFragment();
+			directCells.forEach(cell => {
+				while (cell.firstChild) {
+					fragment.appendChild(cell.firstChild);
+				}
+			});
+			table.replaceWith(fragment);
+			processedCount++;
 		});
-		table.replaceWith(fragment);
-		processedCount++;
-	});
+	}
 
 	// Add controls to video elements that don't have them
 	element.querySelectorAll('video:not([controls])').forEach(el => {
@@ -1544,7 +1551,7 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 	});
 
 	// Convert lite-youtube elements
-	const liteYoutubeElements = element.querySelectorAll('lite-youtube');
+	const liteYoutubeElements = (sf & 16) ? element.querySelectorAll('lite-youtube') : [];
 	liteYoutubeElements.forEach(el => {
 		const videoId = el.getAttribute('videoid');
 		if (!videoId) return;
@@ -1653,220 +1660,130 @@ function mergeAdjacentVersoCodeBlocks(root: Element): void {
 	}
 }
 
-function flattenWrapperElements(element: Element, doc: Document): void {
+function flattenWrapperElements(element: Element, doc: Document, hasCallouts: boolean = true): void {
 	let processedCount = 0;
 	const startTime = Date.now();
-
-	// Process in batches to maintain performance
 	let keepProcessing = true;
 
-	// Helper function to check if an element directly contains inline content
-	// This helps prevent unwrapping divs that visually act as paragraphs.
 	function hasDirectInlineContent(el: Element): boolean {
-		for (const child of el.childNodes) {
-			// Check for non-empty text nodes
-			if (isTextNode(child) && child.textContent?.trim()) {
-				return true;
-			}
-			// Check for element nodes that are considered inline
-			if (isElement(child) && INLINE_ELEMENTS.has(child.nodeName.toLowerCase())) {
-				return true;
-			}
+		for (let child = el.firstChild; child; child = child.nextSibling) {
+			if (isTextNode(child) && child.textContent?.trim()) return true;
+			if (isElement(child) && INLINE_ELEMENTS.has(child.nodeName.toLowerCase())) return true;
 		}
 		return false;
 	}
 
+	const SEMANTIC_CLASS_RE = /(?:article|main|content|footnote|reference|bibliography)/;
+	const SEMANTIC_ROLE_RE = /^(?:article|main|navigation|banner|contentinfo)$/;
+
 	const shouldPreserveElement = (el: Element): boolean => {
 		const tagName = el.tagName.toLowerCase();
-
-		// Preserve SVG elements and all their children
-		if (isSVGElement(el)) return true;
-
-		// Check if element should be preserved
-		if (PRESERVE_ELEMENTS.has(tagName)) return true;
-
-		// Preserve callout structure (div.callout[data-callout] and children)
-		if (el.getAttribute('data-callout') || el.closest?.('[data-callout]')) return true;
-
-		// Check for semantic roles
+		if (isSVGElement(el) || PRESERVE_ELEMENTS.has(tagName)) return true;
+		if (hasCallouts) {
+			for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+				if (cur.hasAttribute('data-callout')) return true;
+			}
+		}
 		const role = el.getAttribute('role');
-		if (role && ['article', 'main', 'navigation', 'banner', 'contentinfo'].includes(role)) {
-			return true;
-		}
-		
-		// Check for semantic classes
+		if (role && SEMANTIC_ROLE_RE.test(role)) return true;
 		const className = getClassName(el);
-		if (className && className.toLowerCase().match(/(?:article|main|content|footnote|reference|bibliography)/)) {
-			return true;
-		}
+		if (className && SEMANTIC_CLASS_RE.test(className.toLowerCase())) return true;
 
-		// Check if element contains mixed content types that should be preserved
-		const children = Array.from(el.children);
-		const hasPreservedElements = children.some(child => 
-			PRESERVE_ELEMENTS.has(child.tagName.toLowerCase()) ||
-			child.getAttribute('role') === 'article' ||
-			!!getClassName(child) && getClassName(child).toLowerCase().match(/(?:article|main|content|footnote|reference|bibliography)/)
-		);
-		if (hasPreservedElements) return true;
-		
+		for (let child = el.firstElementChild; child; child = child.nextElementSibling) {
+			if (PRESERVE_ELEMENTS.has(child.tagName.toLowerCase()) || child.getAttribute('role') === 'article') return true;
+			const cCls = getClassName(child);
+			if (cCls && SEMANTIC_CLASS_RE.test(cCls.toLowerCase())) return true;
+		}
 		return false;
 	};
 
-	// Function to process a single element
 	const processElement = (el: Element): boolean => {
-		// Skip processing if element has been removed or should be preserved
 		if (!el.parentNode || shouldPreserveElement(el)) return false;
 		const tagName = el.tagName.toLowerCase();
 
-		// Case 1: Element is truly empty (no text content, no child elements) and not self-closing
-		if (!ALLOWED_EMPTY_ELEMENTS.has(tagName) && !el.children.length && !el.textContent?.trim()) {
+		if (!ALLOWED_EMPTY_ELEMENTS.has(tagName) && !el.firstElementChild && !el.textContent?.trim()) {
 			el.remove();
 			processedCount++;
 			return true;
 		}
 
-		// Case 2: Top-level element - be more aggressive
-		if (el.parentElement === element) {
-			const children = Array.from(el.children);
-			const hasOnlyBlockElements = children.length > 0 && !children.some(child => {
-				const tag = child.tagName.toLowerCase();
-				return INLINE_ELEMENTS.has(tag);
-			});
-
-			if (hasOnlyBlockElements) {
-				const fragment = doc.createDocumentFragment();
-				while (el.firstChild) {
-					fragment.appendChild(el.firstChild);
-				}
-				el.replaceWith(fragment);
-				processedCount++;
-				return true;
+		if (el.parentElement === element && el.firstElementChild) {
+			let hasInline = false;
+			for (let c: Element | null = el.firstElementChild; c; c = c.nextElementSibling) {
+				if (INLINE_ELEMENTS.has(c.tagName.toLowerCase())) { hasInline = true; break; }
 			}
+			if (!hasInline) { unwrapElement(el); processedCount++; return true; }
 		}
 
-		// Case 3: Wrapper element - merge up aggressively
-		if (!hasDirectInlineContent(el)) {
-			const fragment = doc.createDocumentFragment();
-			while (el.firstChild) {
-				fragment.appendChild(el.firstChild);
+		if (!hasDirectInlineContent(el)) { unwrapElement(el); processedCount++; return true; }
+
+		let hasOnlyInline = Boolean(el.firstChild);
+		for (let c = el.firstChild; c; c = c.nextSibling) {
+			if (!isTextNode(c) && !(isElement(c) && INLINE_ELEMENTS.has(c.nodeName.toLowerCase()))) {
+				hasOnlyInline = false;
+				break;
 			}
-			el.replaceWith(fragment);
-			processedCount++;
-			return true;
 		}
-
-		// Case 4: Element only contains text and/or inline elements - convert to paragraph
-		const childNodes = Array.from(el.childNodes);
-		const hasOnlyInlineOrText = childNodes.length > 0 && childNodes.every(child =>
-			(isTextNode(child)) ||
-			(isElement(child) && INLINE_ELEMENTS.has(child.nodeName.toLowerCase()))
-		);
-
-		if (hasOnlyInlineOrText && el.textContent?.trim()) { // Ensure there's actual content
+		if (hasOnlyInline && el.textContent?.trim()) {
 			const p = doc.createElement('p');
-			// Move all children (including inline tags like <font>) to the new <p>
-			while (el.firstChild) {
-				p.appendChild(el.firstChild);
-			}
+			while (el.firstChild) p.appendChild(el.firstChild);
 			el.replaceWith(p);
 			processedCount++;
 			return true;
 		}
 
-		// Case 5: Element has single child - unwrap only if child is block-level
-		if (el.children.length === 1) {
-			const child = el.firstElementChild!;
-			const childTag = child.tagName.toLowerCase();
-			
-			// Only unwrap if the single child is a block element and not preserved
-			if (BLOCK_ELEMENTS_SET.has(childTag) && !shouldPreserveElement(child)) {
-				el.replaceWith(child);
+		const firstEl = el.firstElementChild;
+		if (firstEl && !firstEl.nextElementSibling) {
+			if (BLOCK_ELEMENTS_SET.has(firstEl.tagName.toLowerCase()) && !shouldPreserveElement(firstEl)) {
+				el.replaceWith(firstEl);
 				processedCount++;
 				return true;
 			}
 		}
-
 		return false;
 	};
 
-	// First pass: Process top-level wrapper elements
-	const processTopLevelElements = () => {
-		const topElements = Array.from(element.children).filter(
-			el => BLOCK_ELEMENTS_SET.has(el.tagName.toLowerCase())
-		);
-		
-		let modified = false;
-		topElements.forEach(el => {
-			if (processElement(el)) {
-				modified = true;
+	// Collect block elements and their block-nesting depth in a single O(N) walk
+	const collectBlockElements = (): Array<[Element, number]> => {
+		const out: Array<[Element, number]> = [];
+		const walk = (parent: Element, depth: number) => {
+			for (let c = parent.firstElementChild; c; c = c.nextElementSibling) {
+				const isBlock = BLOCK_ELEMENTS_SET.has(c.tagName.toLowerCase());
+				if (isBlock) out.push([c, depth]);
+				walk(c, isBlock ? depth + 1 : depth);
 			}
-		});
-		return modified;
+		};
+		walk(element, 0);
+		return out;
 	};
 
-	// Second pass: Process remaining wrapper elements from deepest to shallowest
-	const processRemainingElements = () => {
-		// Get all wrapper elements
-		const allElements = Array.from(element.querySelectorAll(BLOCK_ELEMENTS_SELECTOR))
-			.sort((a, b) => {
-				// Count nesting depth
-				const getDepth = (el: Element): number => {
-					let depth = 0;
-					let parent = el.parentElement;
-					while (parent) {
-						const parentTag = parent.tagName.toLowerCase();
-						if (BLOCK_ELEMENTS_SET.has(parentTag)) depth++;
-						parent = parent.parentElement;
-					}
-					return depth;
-				};
-				return getDepth(b) - getDepth(a); // Process deepest first
-			});
-
-		let modified = false;
-		allElements.forEach(el => {
-			if (processElement(el)) {
-				modified = true;
-			}
-		});
-		return modified;
-	};
-
-	// Final cleanup pass - aggressively flatten remaining wrapper elements
-	const finalCleanup = () => {
-		const remainingElements = Array.from(element.querySelectorAll(BLOCK_ELEMENTS_SELECTOR));
-		let modified = false;
-		
-		remainingElements.forEach(el => {
-			// Check if element only contains paragraphs
-			const children = Array.from(el.children);
-			const onlyParagraphs = children.length > 0 && children.every(child => child.tagName.toLowerCase() === 'p');
-			
-			// Unwrap if it only contains paragraphs OR is a non-preserved wrapper element
-			if (onlyParagraphs || (!shouldPreserveElement(el) && !hasDirectInlineContent(el))) {
-				const fragment = doc.createDocumentFragment();
-				while (el.firstChild) {
-					fragment.appendChild(el.firstChild);
-				}
-				el.replaceWith(fragment);
-				processedCount++;
-				modified = true;
-			}
-		});
-		return modified;
-	};
-
-	// Execute all passes until no more changes
 	do {
 		keepProcessing = false;
-		if (processTopLevelElements()) keepProcessing = true;
-		if (processRemainingElements()) keepProcessing = true;
-		if (finalCleanup()) keepProcessing = true;
+		const topElements: Element[] = [];
+		for (let c = element.firstElementChild; c; c = c.nextElementSibling) {
+			if (BLOCK_ELEMENTS_SET.has(c.tagName.toLowerCase())) topElements.push(c);
+		}
+		for (const el of topElements) if (processElement(el)) keepProcessing = true;
+
+		const remaining = collectBlockElements().sort((a, b) => b[1] - a[1]);
+		for (const [el] of remaining) if (processElement(el)) keepProcessing = true;
+
+		for (const [el] of collectBlockElements()) {
+			if (!el.parentNode) continue;
+			let onlyParagraphs = Boolean(el.firstElementChild);
+			for (let c: Element | null = el.firstElementChild; c; c = c.nextElementSibling) {
+				if (c.tagName.toLowerCase() !== 'p') { onlyParagraphs = false; break; }
+			}
+			if (onlyParagraphs || (!shouldPreserveElement(el) && !hasDirectInlineContent(el))) {
+				unwrapElement(el);
+				processedCount++;
+				keepProcessing = true;
+			}
+		}
 	} while (keepProcessing);
 
-	const endTime = Date.now();
 	logDebug(_debug, 'Flattened wrapper elements:', {
 		count: processedCount,
-		processingTime: `${(endTime - startTime).toFixed(2)}ms`
+		processingTime: `${(Date.now() - startTime).toFixed(2)}ms`
 	});
 }

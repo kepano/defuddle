@@ -33,7 +33,7 @@ function createCallout(doc: Document, type: string, title: string, contentSource
  */
 export function standardizeCallouts(element: Element): void {
 	const doc = element.ownerDocument;
-	if (!doc) return;
+	if (!doc || !element.querySelector('.markdown-alert,.admonition,.alert,[class*="callout"]')) return;
 
 	// Obsidian callouts — already use data-callout and
 	// .callout-content, but collapsed ones need to be expanded so

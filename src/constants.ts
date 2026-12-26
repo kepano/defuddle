@@ -22,6 +22,7 @@ export const ENTRY_POINT_ELEMENTS = [
 	'#content',
 	'body' // ensures there is always a match
 ];
+export const ENTRY_POINT_ELEMENTS_JOINED = ENTRY_POINT_ELEMENTS.join(',');
 
 const wordSet = (s: string) => new Set(s.split(' '));
 
