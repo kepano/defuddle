@@ -325,10 +325,12 @@ export function createMarkdownContent(content: string, url: string) {
 				}
 			}
 
-			// Check if the table has colspan or rowspan
+			// Check if a cell spans several columns or rows (a span of 1 is the default)
 			const cells = Array.from(node.querySelectorAll('td, th'));
 			const hasComplexStructure = cells.some(cell =>
-				isGenericElement(asGenericElement(cell)) && (cell.hasAttribute('colspan') || cell.hasAttribute('rowspan'))
+				isGenericElement(asGenericElement(cell)) && ['colspan', 'rowspan'].some(name =>
+					(cell.getAttribute(name) ?? '1').trim() !== '1'
+				)
 			);
 
 			if (hasComplexStructure) {
