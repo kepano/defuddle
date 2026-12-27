@@ -108,6 +108,26 @@ describe('Markdown conversion', () => {
 		});
 	});
 
+	describe('table cell spans', () => {
+		const convert = async (attributes: string) => {
+			const html = `<html><head><title>Test</title></head><body><article>
+				<table>
+					<tr><td ${attributes}>Name</td><td ${attributes}>Size</td></tr>
+					<tr><td>a</td><td>1</td></tr>
+				</table>
+			</article></body></html>`;
+			return (await Defuddle(parseDocument(html, 'https://example.com'), 'https://example.com', { separateMarkdown: true })).contentMarkdown;
+		};
+
+		test('should convert a table with spans of 1', async () => {
+			expect(await convert('colspan="1" rowspan="1"')).toContain('| Name | Size |\n| --- | --- |\n| a | 1 |');
+		});
+
+		test('should keep a table with larger spans as HTML', async () => {
+			expect(await convert('colspan="2"')).toContain('<td colspan="2">Name</td>');
+		});
+	});
+
 	describe('ragged table columns', () => {
 		test('should preserve trailing columns when body rows are wider than header', async () => {
 			const html = `<html><head><title>Test</title></head><body><article>
