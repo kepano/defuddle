@@ -1,4 +1,5 @@
 import {
+	EXACT_SELECTORS,
 	EXACT_SELECTORS_JOINED,
 	HIDDEN_EXACT_SELECTOR,
 	HIDDEN_EXACT_SKIP_SELECTOR,
@@ -11,11 +12,13 @@ import {
 } from '../constants';
 import { DebugRemoval } from '../types';
 import { textPreview, logDebug } from '../utils';
-import { getClassName, hasResponsiveShowClass } from '../utils/dom';
+import { getClassName, hasResponsiveShowClass, isDocumentationSection } from '../utils/dom';
 
 const SCREEN_READER_LINK_TEXT_SELECTOR = ['sr-only', 'visually-hidden', 'screen-reader-text']
 	.map(name => `a [class*="${name}"]`).join(', ');
 const LINK_ANNOTATION_REGEX = /^[\s,(–-]*(?:(?:link )?opens in (?:a )?new (?:window|tab)|new (?:window|tab)|external(?: link| site| website)?)[\s).]*$/i;
+
+const EXACT_NON_ID_SELECTOR = EXACT_SELECTORS.filter(selector => !/^\w*(?:#|\[id)/.test(selector)).join(',');
 
 // Layout tables (email newsletters, old sites) put clutter in cells too, so only
 // protect cells of tables with header structure
@@ -85,6 +88,10 @@ export function removeBySelector(doc: Document, debug: boolean, removeExact: boo
 				}
 				// Skip elements with responsive show classes (e.g. "hidden sm:flex")
 				if (el.matches(HIDDEN_EXACT_SELECTOR) && hasResponsiveShowClass(getClassName(el))) {
+					return;
+				}
+				// Keep documentation sections that only match by id
+				if (isDocumentationSection(el) && !el.matches(EXACT_NON_ID_SELECTOR)) {
 					return;
 				}
 				elementsToRemove.set(el, { type: 'exact' });
@@ -169,7 +176,8 @@ export function removeBySelector(doc: Document, debug: boolean, removeExact: boo
 			const attrsMatch = hasAttrs && PARTIAL_SELECTORS_REGEX.test(attrs);
 			const idHasDelimiter = id ? /[\s_\-:.]/.test(id) : false;
 			const idMatch = id
-				? (idHasDelimiter ? PARTIAL_SELECTORS_REGEX.test(id) : PARTIAL_SELECTORS_ANCHORED_REGEX.test(id))
+				? (idHasDelimiter ? PARTIAL_SELECTORS_REGEX.test(id) : PARTIAL_SELECTORS_ANCHORED_REGEX.test(id)) &&
+					!isDocumentationSection(el)
 				: false;
 			if (attrsMatch || idMatch) {
 				// Substring match when it came from attrs or a delimited id;

@@ -92,4 +92,51 @@ describe.each(['linkedom', 'jsdom'])('Table and section selector preservation (%
 		expect(result.content).toContain('Classification of forecasting models');
 		expect(result.content).not.toContain('More articles you might like');
 	});
+
+	const prose = 'The parser reads the file line by line and stops at the first line that it cannot understand.';
+
+	test.each([
+		['Sphinx', (id: string, title: string) => `<h2>${title}<a class="headerlink" href="#${id}">¶</a></h2>`],
+		['docutils', (id: string, title: string) => `<h2><a class="toc-backref" href="#${id}">${title}</a></h2>`],
+	])('keeps %s sections whose id looks like clutter', async (_name, heading) => {
+		const section = (id: string, title: string, text: string) => `<section id="${id}">${heading(id, title)}<p>${text} ${prose}</p></section>`;
+		const html = `<!doctype html><html><head><title>Guide</title></head><body><main>
+			${section('line-structure', 'Line structure', 'Lines come first.')}
+			${section('comments', 'Comments', 'A comment starts with a hash.')}
+			${section('error-handling', 'Error handling', 'An error names its line.')}
+			${section('tags', 'Tags', 'A tag groups related settings.')}
+		</main></body></html>`;
+
+		const result = await Defuddle(parse(html), URL_, { markdown: true });
+		expect(result.content).toContain('Lines come first.');
+		expect(result.content).toContain('A comment starts with a hash.');
+		expect(result.content).toContain('An error names its line.');
+		expect(result.content).toContain('A tag groups related settings.');
+	});
+
+	test('still removes a reader comments section that links to itself', async () => {
+		const html = `<!doctype html><html><head><title>Post</title></head><body><main>
+			<h1>Post</h1><p>${prose}</p><p>${prose} It then reports the line number.</p>
+			<section id="comments"><h2><a href="#comments">2 Comments</a></h2><p>Great post, thanks for sharing it with us.</p></section>
+		</main></body></html>`;
+
+		const result = await Defuddle(parse(html), URL_, { markdown: true });
+		expect(result.content).toContain('It then reports the line number.');
+		expect(result.content).not.toContain('Great post');
+	});
+
+	test('still removes documentation sections that have a clutter class', async () => {
+		const section = (id: string, attrs: string, text: string) => `<section id="${id}" ${attrs}><h2>${id}<a href="#${id}">¶</a></h2><p>${text}</p></section>`;
+		const html = `<!doctype html><html><head><title>Guide</title></head><body><main>
+			${section('line-structure', '', (prose + ' ').repeat(12))}
+			${section('blank-lines', '', prose + ' Blank lines are ignored.')}
+			${section('comments', 'class="promo"', 'Buy the printed guide today.')}
+			${section('tags', 'class="related-posts"', 'Read our other guides next.')}
+		</main></body></html>`;
+
+		const result = await Defuddle(parse(html), URL_, { markdown: true });
+		expect(result.content).toContain('Blank lines are ignored.');
+		expect(result.content).not.toContain('Buy the printed guide');
+		expect(result.content).not.toContain('Read our other guides');
+	});
 });

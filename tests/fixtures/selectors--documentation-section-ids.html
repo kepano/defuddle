@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Configuration language</title></head>
+<body>
+<div class="document">
+<div class="body" role="main">
+<section id="configuration-language">
+<h1>Configuration language<a class="headerlink" href="#configuration-language" title="Link to this heading">¶</a></h1>
+<p>This page describes how a configuration file is read. The parser splits the file into logical lines, drops what it does not need, and reports anything it cannot understand.</p>
+<section id="line-structure">
+<h2><span class="section-number">1.1. </span>Line structure<a class="headerlink" href="#line-structure" title="Link to this heading">¶</a></h2>
+<p>A configuration file is divided into a number of logical lines. Each logical line holds one setting, written as a name, an equals sign and a value.</p>
+<section id="comments">
+<span id="index-1"></span><h3><span class="section-number">1.1.1. </span>Comments<a class="headerlink" href="#comments" title="Link to this heading">¶</a></h3>
+<p>A comment starts with a hash character that is not part of a string, and ends at the end of the line. The parser ignores comments.</p>
+</section>
+<section id="blank-lines">
+<h3><span class="section-number">1.1.2. </span>Blank lines<a class="headerlink" href="#blank-lines" title="Link to this heading">¶</a></h3>
+<p>A line that contains only spaces and tabs is ignored, so blank lines can separate groups of settings.</p>
+</section>
+</section>
+<section id="error-handling">
+<h2><span class="section-number">1.2. </span>Error handling<a class="headerlink" href="#error-handling" title="Link to this heading">¶</a></h2>
+<p>When a line cannot be parsed, the parser reports its number and stops. No setting from the file is applied, so a broken file never leaves the program half configured.</p>
+</section>
+<section id="tags">
+<h2><span class="section-number">1.3. </span>Tags<a class="headerlink" href="#tags" title="Link to this heading">¶</a></h2>
+<p>A tag groups settings that belong together. Write the tag in square brackets on its own line, above the settings it covers.</p>
+</section>
+</section>
+</div>
+</div>
+</body>
+</html>
