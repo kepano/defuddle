@@ -219,3 +219,25 @@ export function classOrIdSelector(attribute: 'class' | 'id', value: string): str
 		.replace(/[\x01-\x1f\x7f]/g, char => `\\${char.charCodeAt(0).toString(16)} `);
 	return `[${attribute}${attribute === 'class' ? '~' : ''}="${escaped}"]`;
 }
+
+function hasSelfLinkedHeading(el: Element): boolean {
+	if (!el.id || (el.tagName !== 'SECTION' && !(el.tagName === 'DIV' && el.classList.contains('section')))) {
+		return false;
+	}
+	const heading = Array.from(el.children).find(child => /^H[1-6]$/.test(child.tagName));
+	return heading !== undefined &&
+		Array.from(heading.querySelectorAll('a')).some(a => a.getAttribute('href') === '#' + el.id);
+}
+
+// Documentation generators (Sphinx, docutils) name each section after its
+// heading and link the heading to the section, so the id is a link target, not a label:
+// <section id="comments"><h2>Comments<a href="#comments">¶</a></h2>
+// A blog's comments can link to themselves too, so the parent or a sibling must also do it.
+export function isDocumentationSection(el: Element): boolean {
+	const parent = el.parentElement;
+	if (!parent || !hasSelfLinkedHeading(el)) {
+		return false;
+	}
+	return hasSelfLinkedHeading(parent) ||
+		Array.from(parent.children).some(sibling => sibling !== el && hasSelfLinkedHeading(sibling));
+}
