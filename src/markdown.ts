@@ -67,6 +67,8 @@ const LIST_MARKER_RE = /^\s*(?:[-*+]|\d+[.)])\s/;
 const CELL_ONE_LINE_RE = /```[\s\S]*?```|\$\$[\s\S]*?\$\$|\$(?=\S)(?:[^$]*?\S)?\$(?!\d)/g;
 const WIDTH_DESCRIPTOR_RE = /^(\d+)w,?$/;
 const DENSITY_DESCRIPTOR_RE = /^\d+(?:\.\d+)?x,?$/;
+// Matches the whole host, so not dropbox.com or the thumbnails of img.youtube.com. The URL can follow a web.archive.org prefix.
+const EMBED_HOST_RE = /(?:^|\/)(?:https?:)?\/\/(?:(?:(?:www|m|music)\.)?(?:youtube\.com|youtube-nocookie\.com|youtu\.be)|(?:(?:www|mobile|platform)\.)?(?:twitter\.com|x\.com))\//;
 
 // MathML element names, used to detect whether a <math> has real MathML to fall
 // back on (vs. only a rendered-text annotation). Hoisted so the sets aren't
@@ -547,10 +549,7 @@ export function createMarkdownContent(content: string, url: string) {
 		filter: function (node: Node): boolean {
 			if (!isGenericElement(node)) return false;
 			const src = node.getAttribute('src');
-			return !!src && (
-				!!src.match(/(?:youtube\.com|youtube-nocookie\.com|youtu\.be)/) ||
-				!!src.match(/(?:twitter\.com|x\.com)/)
-			);
+			return !!src && EMBED_HOST_RE.test(src);
 		},
 		replacement: function (content: string, node: Node): string {
 			if (!isGenericElement(node)) return content;
