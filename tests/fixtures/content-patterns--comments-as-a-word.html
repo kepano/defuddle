@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Template guide</title></head>
+<body>
+<main>
+<h1>Template guide</h1>
+<p>A template is a text file that holds placeholders. When the template is rendered, each placeholder is replaced by a value, and the instructions between them decide which parts of the text are repeated or left out.</p>
+<p>There are a few kinds of delimiters. The default ones are set up as follows:</p>
+<ul>
+<li><p><code>{% ... %}</code> for <a href="#control"><span class="ref">Statements</span></a></p></li>
+<li><p><code>{# ... #}</code> for <a href="#notes"><span class="ref">Comments</span></a> not included in the rendered text</p></li>
+<li><p><code>{{ ... }}</code> for <a href="#values"><span class="ref">Expressions</span></a> to print to the rendered text</p></li>
+</ul>
+<h2>Variables</h2>
+<p>The program that renders the template passes in the variables. They can have attributes, which are read with a dot, and a variable that does not exist is printed as an empty string.</p>
+<h2>Options</h2>
+<table>
+<thead><tr><th><p>Option</p></th><th><p>Comments</p></th></tr></thead>
+<tbody>
+<tr><td><p>trim</p></td><td><p>Removes the first line break after an instruction</p></td></tr>
+<tr><td><p>strict</p></td><td><p>Stops with an error when a variable does not exist</p></td></tr>
+</tbody>
+</table>
+<h2>Filters</h2>
+<p>A filter changes a variable before it is printed. It is separated from the variable by a pipe, and several filters can be chained, so the output of one becomes the input of the next.</p>
+</main>
+</body>
+</html>

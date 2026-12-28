@@ -19,7 +19,7 @@ const LINK_ANNOTATION_REGEX = /^[\s,(–-]*(?:(?:link )?opens in (?:a )?new (?:w
 
 // Layout tables (email newsletters, old sites) put clutter in cells too, so only
 // protect cells of tables with header structure
-function isTableCellOrRow(el: Element): boolean {
+export function isTableCellOrRow(el: Element): boolean {
 	const tag = el.tagName;
 	if (tag !== 'TR' && tag !== 'TD' && tag !== 'TH') return false;
 	return Boolean(el.closest('table')?.querySelector(

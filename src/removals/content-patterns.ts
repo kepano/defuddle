@@ -1,8 +1,9 @@
-import { CONTENT_ELEMENT_SELECTOR } from '../constants';
+import { CONTENT_ELEMENT_SELECTOR, INLINE_ELEMENTS } from '../constants';
 import { DebugRemoval } from '../types';
 import { textPreview, countWords, normalizeText } from '../utils';
 import { findContentStart, isAboveContentStart } from '../content-boundary';
 import { isNodeBefore } from '../utils/dom';
+import { isTableCellOrRow } from './selectors';
 
 const CONTENT_DATE_PATTERN = /(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2}|\d{1,2}(?:st|nd|rd|th)?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*|\d{4}[-/]\d{1,2}[-/]\d{1,2})/i;
 const RELATIVE_TIME_PATTERN = /\b\d+\s+(?:second|minute|hour|day|week|month|year)s?\s+ago\b/i;
@@ -10,13 +11,15 @@ const CONTENT_READ_TIME_PATTERN = /\d+\s*min(?:ute)?s?\s+read\b|(?:read(?:ing)?\
 const BYLINE_UPPERCASE_PATTERN = /^\p{Lu}/u;
 const STARTS_WITH_BY_PATTERN = /^(?:posted\s+)?by\s+\S/i;
 const METADATA_LABEL_PATTERN = /^(?:date|published|updated|posted|from|to|subject)\s*:/i;
+const COMMENTS_LABEL_PATTERN = /^Comments$/i;
+
 const BOILERPLATE_PATTERNS = [
 	/^This (?:article|story|piece) (?:appeared|was published|originally appeared) in\b/i,
 	/^A version of this (?:article|story) (?:appeared|was published) in\b/i,
 	/^Originally (?:published|appeared) (?:in|on|at)\b/i,
 	/^Any re-?use permitted\b/i,
 	/^©\s*(?:Copyright\s+)?\d{4}/i,
-	/^Comments$/i,
+	COMMENTS_LABEL_PATTERN,
 	/^Leave a (?:comment|reply)$/i,
 	/^Loading\.{3}$/,
 	/^Affiliate links\b.*\b(?:earn|commission)/i,
@@ -108,6 +111,24 @@ function precedingProseWords(el: Element, mainContent: Element): number {
 		node = node.parentElement;
 	}
 	return words;
+}
+
+// Whether an inline element has other words next to it, like a link in a sentence.
+function isInSentence(el: Element): boolean {
+	let node: Element | null = el;
+	while (node && INLINE_ELEMENTS.has(node.tagName.toLowerCase())) {
+		const siblings = Array.from(node.parentNode?.childNodes || []);
+		if (siblings.some(sibling => sibling.nodeType === 3 && /\p{L}/u.test(sibling.textContent || ''))) {
+			return true;
+		}
+		node = node.parentElement;
+	}
+	return false;
+}
+
+function isInDataTable(el: Element): boolean {
+	const cell = el.closest('td, th');
+	return Boolean(cell && isTableCellOrRow(cell));
 }
 
 function walkUpToWrapper(el: Element, text: string, mainContent: Element): Element {
@@ -1020,6 +1041,8 @@ export function removeByContentPattern(mainContent: Element, debug: boolean, url
 		const text = el.textContent?.trim() || '';
 		const words = countWords(text);
 		if (words > 50 || words < 1) continue;
+		// "Comments" is a label on its own, but an ordinary word in a sentence or a data table
+		if (COMMENTS_LABEL_PATTERN.test(text) && (isInSentence(el) || isInDataTable(el))) continue;
 
 		for (const pattern of BOILERPLATE_PATTERNS) {
 			if (pattern.test(text)) {
