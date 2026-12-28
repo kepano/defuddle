@@ -131,7 +131,7 @@ export const codeBlockRules = [
 			// Common syntax highlighter containers
 			'div[class*="prismjs"]',
 			'.syntaxhighlighter',
-			'.highlight',
+			'.highlight:not(span)',
 			'.highlight-source',
 			'.wp-block-syntaxhighlighter-code',
 			'.wp-block-code',
