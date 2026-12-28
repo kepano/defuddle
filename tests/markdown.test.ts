@@ -42,6 +42,29 @@ describe('Markdown conversion', () => {
 		});
 	});
 
+	describe('embeds', () => {
+		test.each([
+			['https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'],
+			['//www.youtube-nocookie.com/embed/dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'],
+			['https://m.youtube.com/watch?v=dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'],
+			['https://youtu.be/dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'],
+			['https://twitter.com/user/status/123', 'https://x.com/user/status/123'],
+			['https://mobile.x.com/user/status/123', 'https://x.com/user/status/123'],
+			['https://platform.twitter.com/embed/Tweet.html?dnt=true&amp;id=123', 'https://x.com/i/status/123'],
+			['https://web.archive.org/web/20200101000000if_/https://www.youtube.com/embed/dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ'],
+		])('should convert the embed %s', (src, expected) => {
+			const markdown = createMarkdownContent(`<iframe src="${src}"></iframe>`, 'https://example.com');
+
+			expect(markdown.trim()).toBe(`![](${expected})`);
+		});
+
+		test('should convert an image tag with a video URL', () => {
+			const markdown = createMarkdownContent('<img src="https://www.youtube.com/watch?v=dQw4w9WgXcQ">', 'https://example.com');
+
+			expect(markdown.trim()).toBe('![](https://www.youtube.com/watch?v=dQw4w9WgXcQ)');
+		});
+	});
+
 	describe('exclamation mark before image', () => {
 		test('should add space between ! and image syntax', async () => {
 			const html = `<html><head><title>Test</title></head><body><article><p>Yey!<img src="https://example.com/img.png" alt="IMG"></p></article></body></html>`;
