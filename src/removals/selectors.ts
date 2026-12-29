@@ -135,8 +135,11 @@ export function removeBySelector(doc: Document, debug: boolean, removeExact: boo
 			const isHeading = /^H[1-6]$/.test(tag);
 			// Tailwind arbitrary values/variants contain CSS, not element labels.
 			// For example, scroll-mt-[var(--article-breadcrumb-height)] does not
-			// make a section heading a breadcrumb. Keep matching ordinary classes.
-			const className = getClassName(el).replace(/\[[^\]]*\]/g, '');
+			// make a section heading a breadcrumb. In next-wysiwyg-heading-2:mt-s7
+			// only mt-s7 is the utility. Keep the suffix so md:next-page still matches.
+			const className = getClassName(el)
+				.replace(/\[[^\]]*\]/g, '')
+				.replace(/(^|\s)\S+:(?=\S)/g, '$1');
 			const attrs = (isHeading
 				? className
 				: className + ' ' +
