@@ -126,7 +126,7 @@ export class GitHubExtractor extends BaseExtractor {
 
 			const timeElement = commentContainer.querySelector('relative-time');
 			const timestamp = timeElement?.getAttribute('datetime') || '';
-			const date = timestamp ? new Date(timestamp).toISOString().split('T')[0] : '';
+			const date = this.formatDate(timestamp);
 
 			const bodyElement = commentContainer.querySelector('.markdown-body');
 			if (!bodyElement) continue;
@@ -183,7 +183,7 @@ export class GitHubExtractor extends BaseExtractor {
 
 			const timeEl = comment.querySelector('relative-time');
 			const timestamp = timeEl?.getAttribute('datetime') || '';
-			const date = timestamp ? new Date(timestamp).toISOString().split('T')[0] : '';
+			const date = this.formatDate(timestamp);
 
 			const bodyEl = comment.querySelector('.comment-body.markdown-body');
 			if (!bodyEl) continue;
@@ -280,6 +280,12 @@ export class GitHubExtractor extends BaseExtractor {
 		return titleMatch ? { owner: titleMatch[1], repo: titleMatch[2] } : { owner: '', repo: '' };
 	}
 
+
+	private formatDate(timestamp: string): string {
+		if (!timestamp) return '';
+		const parsed = new Date(timestamp);
+		return isNaN(parsed.getTime()) ? '' : parsed.toISOString().split('T')[0];
+	}
 
 	private createDescription(content: string): string {
 		if (!content) return '';
