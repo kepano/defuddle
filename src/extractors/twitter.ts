@@ -387,7 +387,8 @@ export class TwitterExtractor extends BaseExtractor {
 
 		const timestamp = tweet.querySelector('time');
 		const datetime = timestamp?.getAttribute('datetime') || '';
-		const date = datetime ? new Date(datetime).toISOString().split('T')[0] : '';
+		const parsedDate = datetime ? new Date(datetime) : null;
+		const date = parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate.toISOString().split('T')[0] : '';
 		const permalink = timestamp?.closest('a')?.href || '';
 
 		return { fullName, handle, date, permalink };
