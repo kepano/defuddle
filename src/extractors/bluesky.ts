@@ -180,7 +180,12 @@ export class BlueskyExtractor extends BaseExtractor {
 		const link = item.querySelector('a[href*="/post/"]');
 		if (!link) return '';
 		const href = link.getAttribute('href') || '';
-		return href.startsWith('http') ? href : `https://bsky.app${href}`;
+		if (!href) return '';
+		try {
+			return new URL(href, this.url || 'https://bsky.app').href;
+		} catch {
+			return '';
+		}
 	}
 
 	private extractPostContent(item: Element): string {
