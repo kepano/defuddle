@@ -1,7 +1,7 @@
 import { BaseExtractor } from './_base';
 import { ConversationMessage, ConversationMetadata, Footnote, ExtractorResult } from '../types/extractors';
 import { Defuddle } from '../defuddle';
-import { parseHTML, escapeHtml } from '../utils/dom';
+import { parseHTML, escapeHtml, isDangerousUrl } from '../utils/dom';
 
 export abstract class ConversationExtractor extends BaseExtractor {
 	protected abstract extractMessages(): ConversationMessage[];
@@ -97,7 +97,7 @@ export abstract class ConversationExtractor extends BaseExtractor {
 					${footnotes.map((footnote, index) => `
 						<li class="footnote" id="fn:${index + 1}">
 							<p>
-								<a href="${escapeHtml(footnote.url)}" target="_blank">${footnote.text}</a>&nbsp;<a href="#fnref:${index + 1}" class="footnote-backref">↩</a>
+								${isDangerousUrl(footnote.url, false) ? footnote.text : `<a href="${escapeHtml(footnote.url)}" target="_blank">${footnote.text}</a>`}&nbsp;<a href="#fnref:${index + 1}" class="footnote-backref">↩</a>
 							</p>
 						</li>
 					`).join('')}
