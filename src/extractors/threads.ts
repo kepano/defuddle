@@ -296,7 +296,12 @@ export class ThreadsExtractor extends BaseExtractor {
 		const timeLink = container.querySelector('a[href*="/post/"]');
 		if (!timeLink) return '';
 		const href = timeLink.getAttribute('href') || '';
-		return href.startsWith('http') ? href : `https://www.threads.com${href}`;
+		if (!href) return '';
+		try {
+			return new URL(href, this.url || 'https://www.threads.com').href;
+		} catch {
+			return '';
+		}
 	}
 
 	private extractPostContent(container: Element): string {
