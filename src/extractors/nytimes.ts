@@ -1,5 +1,6 @@
 import { BaseExtractor } from './_base';
 import { ExtractorResult } from '../types/extractors';
+import { isDangerousUrl } from '../utils/dom';
 
 const INJECTED_ATTR = 'data-defuddle-nyt';
 
@@ -182,7 +183,7 @@ export class NytimesExtractor extends BaseExtractor {
 					if (!media) break;
 
 					const src = this.getBestImageUrl(media);
-					if (!src) break;
+					if (!src || isDangerousUrl(src)) break;
 
 					const alt = this.escapeAttr(media.altText || media.caption?.text || '');
 					const caption = media.caption?.text || '';
@@ -237,7 +238,7 @@ export class NytimesExtractor extends BaseExtractor {
 						text = `<em>${text}</em>`;
 						break;
 					case 'LinkFormat':
-						if (fmt.url) {
+						if (fmt.url && !isDangerousUrl(fmt.url)) {
 							text = `<a href="${this.escapeAttr(fmt.url)}">${text}</a>`;
 						}
 						break;
