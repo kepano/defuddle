@@ -387,6 +387,12 @@ export class RedditExtractor extends BaseExtractor {
 			.replace(/\s+/g, ' ') || '';
 	}
 
+	private formatDate(timestamp: string): string {
+		if (!timestamp) return '';
+		const parsed = new Date(timestamp);
+		return isNaN(parsed.getTime()) ? '' : parsed.toISOString().split('T')[0];
+	}
+
 	private collectOldRedditComments(container: Element, depth: number = 0): CommentData[] {
 		const result: CommentData[] = [];
 		const comments = Array.from(container.querySelectorAll(':scope > .thing.comment'));
@@ -397,7 +403,7 @@ export class RedditExtractor extends BaseExtractor {
 			const score = comment.querySelector('.entry .tagline .score.unvoted')?.textContent?.trim() || '';
 			const timeEl = comment.querySelector('.entry .tagline time[datetime]');
 			const datetime = timeEl?.getAttribute('datetime') || '';
-			const date = datetime ? new Date(datetime).toISOString().split('T')[0] : '';
+			const date = this.formatDate(datetime);
 			const bodyEl = comment.querySelector('.entry .usertext-body .md');
 			const body = bodyEl ? serializeHTML(bodyEl) : '';
 
@@ -433,7 +439,7 @@ export class RedditExtractor extends BaseExtractor {
 			const timestamp = comment.getAttribute('created')
 				|| comment.querySelector('time')?.getAttribute('datetime')
 				|| '';
-			const date = timestamp ? new Date(timestamp).toISOString().split('T')[0] : '';
+			const date = this.formatDate(timestamp);
 
 			commentData.push({
 				author,
