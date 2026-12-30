@@ -1,6 +1,6 @@
 import { BaseExtractor } from './_base';
 import { ExtractorResult } from '../types/extractors';
-import { parseHTML, serializeHTML, escapeHtml } from '../utils/dom';
+import { parseHTML, serializeHTML, escapeHtml, isDangerousUrl } from '../utils/dom';
 import { buildContentHtml } from '../utils/comments';
 
 const FETCH_TIMEOUT_MS = 4000;
@@ -425,7 +425,7 @@ export class XOembedExtractor extends BaseExtractor {
 				const url = `https://x.com/${escapeHtml(facet.text)}`;
 				markers.push({ offset: relStart, type: 'open', tag: `<a href="${url}">` });
 				markers.push({ offset: relEnd, type: 'close', tag: '</a>' });
-			} else if (facet.type === 'url' && facet.original) {
+			} else if (facet.type === 'url' && facet.original && !isDangerousUrl(facet.original)) {
 				const url = escapeHtml(facet.original);
 				markers.push({ offset: relStart, type: 'open', tag: `<a href="${url}">` });
 				markers.push({ offset: relEnd, type: 'close', tag: '</a>' });
@@ -444,7 +444,7 @@ export class XOembedExtractor extends BaseExtractor {
 		const parts: string[] = [];
 
 		// Add cover image if available
-		if (coverMedia?.media_info?.original_img_url) {
+		if (coverMedia?.media_info?.original_img_url && !isDangerousUrl(coverMedia.media_info.original_img_url)) {
 			parts.push(`<img src="${escapeHtml(coverMedia.media_info.original_img_url)}" alt="Cover image">`);
 		}
 
@@ -568,7 +568,7 @@ export class XOembedExtractor extends BaseExtractor {
 
 		for (const range of block.entityRanges) {
 			const entityEntry = entityMap.find(e => e.key === String(range.key));
-			if (entityEntry?.value.type === 'LINK' && entityEntry.value.data.url) {
+			if (entityEntry?.value.type === 'LINK' && entityEntry.value.data.url && !isDangerousUrl(entityEntry.value.data.url)) {
 				const url = escapeHtml(entityEntry.value.data.url);
 				markers.push({ offset: range.offset, type: 'open', tag: `<a href="${url}">` });
 				markers.push({ offset: range.offset + range.length, type: 'close', tag: '</a>' });
@@ -585,6 +585,7 @@ export class XOembedExtractor extends BaseExtractor {
 
 		if (block.data?.urls) {
 			for (const urlData of block.data.urls) {
+				if (isDangerousUrl(urlData.text)) continue;
 				const url = escapeHtml(urlData.text);
 				markers.push({ offset: urlData.fromIndex, type: 'open', tag: `<a href="${url}">` });
 				markers.push({ offset: urlData.toIndex, type: 'close', tag: '</a>' });
