@@ -7,7 +7,7 @@ export function removeHiddenElements(doc: Document, debug: boolean, debugRemoval
 	const elementsToRemove = new Map<Element, string>();
 
 	// Check inline styles and CSS class-based hidden patterns.
-	const hiddenStylePattern = /(?:^|;\s*)(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0)(?:\s*;|\s*$)/i;
+	const hiddenStylePattern = /(?:^|;\s*)(?:(display)\s*:\s*none|(visibility)\s*:\s*hidden|(opacity)\s*:\s*0)(?:\s*;|\s*$)/i;
 
 	// Only use getComputedStyle in browser environments where it's meaningful.
 	// In JSDOM/linkedom without stylesheets, it's extremely slow and unreliable.
@@ -26,9 +26,10 @@ export function removeHiddenElements(doc: Document, debug: boolean, debugRemoval
 
 		// Check inline style for hidden patterns
 		const style = element.getAttribute('style');
-		if (style && hiddenStylePattern.test(style)) {
-			const reason = style.includes('display') ? 'display:none' :
-				style.includes('visibility') ? 'visibility:hidden' : 'opacity:0';
+		const hiddenMatch = style ? style.match(hiddenStylePattern) : null;
+		if (hiddenMatch) {
+			const reason = hiddenMatch[1] ? 'display:none' :
+				hiddenMatch[2] ? 'visibility:hidden' : 'opacity:0';
 			elementsToRemove.set(element, reason);
 			count++;
 			continue;
