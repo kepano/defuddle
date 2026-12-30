@@ -45,13 +45,13 @@ export function buildFrontmatter(result: DefuddleResponse, sourceUrl?: string): 
 	const lines: string[] = ['---'];
 
 	// Escape a string for use as a YAML double-quoted value
-	const esc = (s: string) => s.replace(/"/g, '\\"').replace(/\n/g, ' ');
+	const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n|\r/g, ' ');
 
 	if (result.title) lines.push(`title: "${esc(result.title)}"`);
 	if (result.author) lines.push(`author: "${esc(result.author)}"`);
 	if (result.site) lines.push(`site: "${esc(result.site)}"`);
 	if (result.published) lines.push(`published: ${result.published}`);
-	if (sourceUrl) lines.push(`source: "${sourceUrl}"`);
+	if (sourceUrl) lines.push(`source: "${esc(sourceUrl)}"`);
 	if (result.domain) lines.push(`domain: "${result.domain}"`);
 	if (result.language) lines.push(`language: "${result.language}"`);
 	if (result.description) {
