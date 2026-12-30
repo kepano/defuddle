@@ -138,19 +138,17 @@ export class GrokExtractor extends ConversationExtractor {
 				this.footnoteCounter++;
 				footnoteIndex = this.footnoteCounter;
 
-				let domainText = url; // Default to full URL if parsing fails
+				let domainText = escapeHtml(url); // Default to full URL if parsing fails
 				try {
 					const domain = new URL(url).hostname.replace(/^www\./, '');
-					domainText = `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(domain)}</a>`;
+					domainText = escapeHtml(domain);
 				} catch (e) {
-					// Keep domainText as the original URL if parsing fails
-					domainText = `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a>`;
 					console.warn(`GrokExtractor: Could not parse URL for footnote: ${url}`);
 				}
 
 				this.footnotes.push({
 					url,
-					text: domainText // Store the link HTML directly
+					text: domainText
 				});
 			} else {
 				// Find the 1-based index of the existing footnote
