@@ -165,7 +165,8 @@ export class BilibiliExtractor extends BaseExtractor {
 		const desc = view?.desc || '';
 		const description = desc.slice(0, 200).trim();
 		const image = view?.pic || '';
-		const published = view?.pubdate ? new Date(view.pubdate * 1000).toISOString() : '';
+		const parsedDate = view?.pubdate ? new Date(view.pubdate * 1000) : null;
+		const published = parsedDate && !isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : '';
 
 		let contentHtml = '';
 		if (bvid) {
