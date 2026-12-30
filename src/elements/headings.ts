@@ -35,7 +35,7 @@ export function isPermalinkAnchor(node: Element): boolean {
 	return false;
 }
 
-// Headings are flattened to text, except for math and footnote references
+// Headings are flattened to text, except for links, math, and footnote references
 function appendHeadingContent(source: Node, target: Element): void {
 	Array.from(source.childNodes).forEach(node => {
 		if (node.nodeType === 3) {
@@ -44,6 +44,10 @@ function appendHeadingContent(source: Node, target: Element): void {
 			const el = node as Element;
 			if (el.matches('math') || el.matches(FOOTNOTE_REF_MARKER)) {
 				target.appendChild(el);
+			} else if (el.matches('a[href]') && el.textContent?.trim()) {
+				const copy = el.cloneNode(false) as Element;
+				appendHeadingContent(el, copy);
+				target.appendChild(copy);
 			} else {
 				appendHeadingContent(el, target);
 			}
