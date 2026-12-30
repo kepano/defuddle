@@ -1,6 +1,6 @@
 import { BaseExtractor, ExtractorOptions } from './_base';
 import { ExtractorResult } from '../types/extractors';
-import { serializeHTML, escapeHtml } from '../utils/dom';
+import { serializeHTML, escapeHtml, isDangerousUrl } from '../utils/dom';
 import { buildComment, buildCommentTree, buildContentHtml, CommentData } from '../utils/comments';
 
 interface StoryData {
@@ -205,8 +205,9 @@ export class HackerNewsExtractor extends BaseExtractor {
 		const url = titleRow?.querySelector('.titleline a')?.getAttribute('href') || '';
 
 		let content = '';
-		if (url) {
-			content += `<p><a href="${url}" target="_blank">${url}</a></p>`;
+		if (url && !isDangerousUrl(url)) {
+			const escaped = escapeHtml(url);
+			content += `<p><a href="${escaped}" target="_blank">${escaped}</a></p>`;
 		}
 
 		const text = this.mainPost.querySelector('.toptext');
