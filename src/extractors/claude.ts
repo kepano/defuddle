@@ -89,11 +89,16 @@ export class ClaudeExtractor extends ConversationExtractor {
 		}
 
 		// Fall back to first user message
-		const firstUserMessage = this.articles?.item(0)?.querySelector('[data-testid="user-message"]');
+		const firstUserMessage = this.articles
+			? Array.from(this.articles).find(el => el.getAttribute('data-testid') === 'user-message')
+				?? this.articles.item(0)?.querySelector('[data-testid="user-message"]')
+			: null;
 		if (firstUserMessage) {
-			const text = firstUserMessage.textContent || '';
-			// Truncate to first 50 characters if longer
-			return text.length > 50 ? text.slice(0, 50) + '...' : text;
+			const text = (firstUserMessage.textContent || '').trim();
+			if (text) {
+				// Truncate to first 50 characters if longer
+				return text.length > 50 ? text.slice(0, 50) + '...' : text;
+			}
 		}
 
 		return 'Claude Conversation';
