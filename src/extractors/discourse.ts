@@ -113,8 +113,7 @@ export class DiscourseExtractor extends BaseExtractor {
 		if (!href) return '';
 
 		try {
-			const base = new URL(this.url);
-			return `${base.origin}${href}`;
+			return new URL(href, this.url).href;
 		} catch {
 			return href;
 		}
