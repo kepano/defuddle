@@ -14,8 +14,9 @@ export class BbcodeDataExtractor extends BaseExtractor {
 		const body = event.announcement_body;
 		const contentHtml = bbcodeToHtml(body.body || '');
 		const title = body.headline || event.event_name || '';
-		const published = body.posttime
-			? new Date(body.posttime * 1000).toISOString()
+		const parsedDate = body.posttime ? new Date(body.posttime * 1000) : null;
+		const published = parsedDate && !isNaN(parsedDate.getTime())
+			? parsedDate.toISOString()
 			: '';
 		const author = this.getGroupName();
 
