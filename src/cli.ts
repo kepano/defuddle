@@ -122,7 +122,7 @@ export async function parseSource(source: string | undefined, options: ParseOpti
 
 	if (options.property) {
 		const property = options.property;
-		if (property in result) {
+		if (Object.prototype.hasOwnProperty.call(result, property)) {
 			output = result[property as keyof typeof result]?.toString() || '';
 		} else {
 			throw new Error(`Property "${property}" not found in response`);
