@@ -1,6 +1,6 @@
 import { BaseExtractor } from './_base';
 import { ExtractorResult } from '../types/extractors';
-import { serializeHTML, escapeHtml } from '../utils/dom';
+import { serializeHTML, escapeHtml, isDangerousUrl } from '../utils/dom';
 import { buildCommentTree, buildContentHtml, buildQuotedPost, type CommentData } from '../utils/comments';
 
 export class LinkedInExtractor extends BaseExtractor {
@@ -159,7 +159,7 @@ export class LinkedInExtractor extends BaseExtractor {
 		).forEach(img => {
 			const src = img.getAttribute('src') || '';
 			const alt = img.getAttribute('alt') || '';
-			if (src && !src.includes('profile-displayphoto') && !src.includes('avm-avatar')) {
+			if (src && !isDangerousUrl(src) && !src.includes('profile-displayphoto') && !src.includes('avm-avatar')) {
 				images.push(`<img src="${escapeHtml(src)}" alt="${escapeHtml(alt)}" />`);
 			}
 		});
@@ -174,6 +174,7 @@ export class LinkedInExtractor extends BaseExtractor {
 		if (!video) return '';
 
 		const poster = video.getAttribute('poster') || '';
+		if (!poster || isDangerousUrl(poster)) return '';
 		return `<img src="${escapeHtml(poster)}" alt="Video thumbnail" />`;
 	}
 
