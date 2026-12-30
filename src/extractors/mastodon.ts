@@ -115,8 +115,7 @@ export class MastodonExtractor extends BaseExtractor {
 		if (!href) return '';
 
 		try {
-			const base = new URL(this.url);
-			return href.startsWith('http') ? href : `${base.origin}${href}`;
+			return new URL(href, this.url).href;
 		} catch {
 			return href;
 		}
