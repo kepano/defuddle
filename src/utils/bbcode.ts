@@ -1,4 +1,4 @@
-import { isDangerousUrl } from './dom';
+import { escapeHtml, isDangerousUrl } from './dom';
 
 /**
  * Converts Steam/forum-style BBCode to HTML.
@@ -22,14 +22,20 @@ export function bbcodeToHtml(bbcode: string): string {
 	// Links: [url=...] or [url="..."]
 	html = html.replace(/\[url=["']?([^"'\]]+)["']?\]([\s\S]*?)\[\/url\]/gi, (_, href, text) => {
 		if (isDangerousUrl(href)) return text;
-		return `<a href="${href}">${text}</a>`;
+		return `<a href="${escapeHtml(href)}">${text}</a>`;
 	});
 
 	// Images
-	html = html.replace(/\[img\]([\s\S]*?)\[\/img\]/gi, '<img src="$1">');
+	html = html.replace(/\[img\]([\s\S]*?)\[\/img\]/gi, (_, src) => {
+		const trimmed = src.trim();
+		if (!trimmed || isDangerousUrl(trimmed)) return '';
+		return `<img src="${escapeHtml(trimmed)}">`;
+	});
 
 	// Steam: YouTube preview [previewyoutube="videoId;full"][/previewyoutube]
-	html = html.replace(/\[previewyoutube=["']?([^;'"]+)[^"'\]]*["']?\]\[\/previewyoutube\]/gi, '<img src="https://www.youtube.com/watch?v=$1">');
+	html = html.replace(/\[previewyoutube=["']?([^;'"]+)[^"'\]]*["']?\]\[\/previewyoutube\]/gi, (_, videoId) => {
+		return `<img src="https://www.youtube.com/watch?v=${escapeHtml(videoId.trim())}">`;
+	});
 
 	// Lists
 	html = html.replace(/\[list\]([\s\S]*?)\[\/list\]/gi, (_, inner) => {
