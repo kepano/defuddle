@@ -37,6 +37,19 @@ describe('fetchPage charset handling', () => {
 		mockFetch('text/html; charset="utf-8"');
 		await expect(fetchPage('https://example.com', DEFAULT_UA)).resolves.toContain('hello');
 	});
+
+	test('accepts uppercase HTML media types (TEXT/HTML, APPLICATION/XHTML+XML)', async () => {
+		mockFetch('TEXT/HTML; charset=utf-8');
+		await expect(fetchPage('https://example.com', DEFAULT_UA)).resolves.toContain('hello');
+
+		mockFetch('Application/XHTML+XML; charset=utf-8');
+		await expect(fetchPage('https://example.com', DEFAULT_UA)).resolves.toContain('hello');
+	});
+
+	test('rejects non-HTML content types', async () => {
+		mockFetch('application/json; charset=utf-8');
+		await expect(fetchPage('https://example.com', DEFAULT_UA)).rejects.toThrow('Not an HTML page');
+	});
 });
 
 describe('cleanMarkdownContent', () => {
