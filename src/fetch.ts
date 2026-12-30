@@ -43,8 +43,13 @@ function getProxyUrl(targetUrl: string): URL | null {
 	try { return new URL(raw); } catch { return null; }
 }
 
+function isHtmlContentType(contentType: string): boolean {
+	const lower = contentType.toLowerCase();
+	return lower.includes('text/html') || lower.includes('application/xhtml+xml');
+}
+
 function validateAndDecode(contentType: string, contentLength: string | null | undefined, buffer: ArrayBuffer): string {
-	if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
+	if (!isHtmlContentType(contentType)) {
 		throw new Error(`Not an HTML page (content-type: ${contentType})`);
 	}
 	if (contentLength) {
@@ -217,7 +222,7 @@ export async function fetchPage(targetUrl: string, userAgent: string, language?:
 		}
 
 		const contentType = response.headers.get('content-type') || '';
-		if (!contentType.includes('text/html') && !contentType.includes('application/xhtml+xml')) {
+		if (!isHtmlContentType(contentType)) {
 			throw new Error(`Not an HTML page (content-type: ${contentType})`);
 		}
 		const contentLength = response.headers.get('content-length');
