@@ -53,7 +53,7 @@ export class ExtractorRegistry {
 		this.register({
 			patterns: [
 				'twitter.com',
-				/\/x\.com\/.*/,
+				'x.com',
 			],
 			extractor: TwitterExtractor
 		});
@@ -87,8 +87,6 @@ export class ExtractorRegistry {
 			patterns: [
 				'youtube.com',
 				'youtu.be',
-				/youtube\.com\/watch\?v=.*/,
-				/youtu\.be\/.*/
 			],
 			extractor: YoutubeExtractor
 		});
@@ -258,14 +256,15 @@ export class ExtractorRegistry {
 		options?: ExtractorOptions
 	): BaseExtractor | null {
 		try {
-			const domain = new URL(url).hostname;
+			const domain = new URL(url).hostname.toLowerCase();
 
 			for (const { patterns, extractor } of this.mappings) {
 				const matches = patterns.some(pattern => {
 					if (pattern instanceof RegExp) {
 						return pattern.test(url);
 					}
-					return domain.includes(pattern);
+					const host = pattern.toLowerCase();
+					return domain === host || domain.endsWith(`.${host}`);
 				});
 
 				if (matches) {
