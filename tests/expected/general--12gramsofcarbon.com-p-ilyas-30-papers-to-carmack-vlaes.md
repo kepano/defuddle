@@ -9,7 +9,7 @@
 
 This post is part of a series of paper reviews, covering the ~30 papers Ilya Sutskever sent to John Carmack to learn about AI. To see the rest of the reviews, go [here](https://theahura.substack.com/p/ilyas-30-papers-to-carmack-table).
 
-## Paper 18: Variational Lossy Autoencoder
+## Paper 18: [Variational Lossy Autoencoder](https://arxiv.org/pdf/1611.02731)
 
 **High Level**
 

@@ -13,7 +13,7 @@ With Codex to Figma, teams can bring real, running interfaces into Figma to expl
 
 Starting today, you can generate Figma Design files from Codex using the [Figma MCP server](https://www.figma.com/blog/introducing-figma-mcp-server/)
 
-### Introducing our MCP server: Bringing Figma into your workflow
+### [Introducing our MCP server: Bringing Figma into your workflow](https://www.figma.com/blog/introducing-figma-mcp-server/)
 
 [Today we’re announcing the beta release of the Figma MCP server, which brings Figma directly into the developer workflow to help LLMs achieve design-informed code generation.](https://www.figma.com/blog/introducing-figma-mcp-server/)
 
