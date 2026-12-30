@@ -1,7 +1,7 @@
 import { ConversationExtractor } from './_conversation';
 import { ExtractorOptions } from './_base';
 import { ConversationMessage, ConversationMetadata, Footnote } from '../types/extractors';
-import { parseHTML, serializeHTML, escapeHtml } from '../utils/dom';
+import { parseHTML, serializeHTML, escapeHtml, isDangerousUrl } from '../utils/dom';
 
 export class ChatGPTExtractor extends ConversationExtractor {
 	private turns: NodeListOf<Element> | null;
@@ -69,6 +69,7 @@ export class ChatGPTExtractor extends ConversationExtractor {
 
 			messageContent = messageContent.replace(citationPattern, (match, zws, spanStructure, url) => {
 				// url is captured group 3
+				if (isDangerousUrl(url)) return '';
 				let domain = '';
 				let fragmentText = '';
 
