@@ -349,7 +349,9 @@ export class MetadataExtractor {
 		if (siteNorm && norm === siteNorm) return true;
 
 		if (domainNorm) {
-			const candidateNorm = norm.replace(/[^a-z0-9]/g, '');
+			// Keep letters of every script: dropping them would reduce a title such as
+			// "Что нового в Notion" to the brand name alone.
+			const candidateNorm = norm.replace(/[^\p{L}\p{N}]/gu, '');
 			if (candidateNorm === domainNorm) return true;
 		}
 
