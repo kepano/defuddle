@@ -90,7 +90,7 @@ export class MediumExtractor extends BaseExtractor {
 			const text = el.textContent?.trim() || '';
 			if (!text) return;
 			if (UI_TEXT.has(text)) { el.remove(); return; }
-			if (/^\w{3}\s+\d{1,2},\s+\d{4}/.test(text) && text.length < 30) { el.remove(); return; }
+			if (/^\w{3}\s+\d{1,2},\s+\d{4}(?:\s*·.*)?$/.test(text) && text.length < 30) { el.remove(); return; }
 			if (/^·\s*\d+\s*\w+\s*ago$/.test(text)) { el.remove(); return; }
 			if (/^·?\s*\d+\s*min\s*read$/.test(text)) el.remove();
 		});
