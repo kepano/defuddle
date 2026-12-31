@@ -295,15 +295,14 @@ export const getMathMLFromElement = (el: Element): MathData | null => {
 };
 
 export const getBasicLatexFromElement = (el: Element): string | null => {
-	// Direct data-latex attribute
-	const dataLatex = el.getAttribute('data-latex');
-	if (dataLatex) {
-		return dataLatex;
-	}
-	const dataMath = el.getAttribute('data-math');                                                                                                                   
-	if (dataMath) {
-		return dataMath;                                                                                                                                             
-	}
+	const math = el.matches('math') ? el : el.querySelector('math');
+	const annotation = (math || el).querySelector('annotation[encoding="application/x-tex"]');
+	const tex = annotation?.textContent?.trim();
+	if (tex) return tex;
+
+	const source = math?.getAttribute('data-latex') || math?.getAttribute('data-math') || math?.getAttribute('alttext') ||
+		el.getAttribute('data-latex') || el.getAttribute('data-math');
+	if (source) return source;
 	const parentDataEntry = el.parentElement?.classList.contains('hurmet-tex')
 		? el.parentElement.getAttribute('data-entry')
 		: null;
@@ -331,20 +330,6 @@ export const getBasicLatexFromElement = (el: Element): string | null => {
 		}
 	}
 
-	// LaTeX in annotation
-	const annotation = el.querySelector('annotation[encoding="application/x-tex"]');
-	if (annotation?.textContent) {
-		return annotation.textContent.trim();
-	}
-
-	// KaTeX formats
-	if (el.matches('.katex')) {
-		const katexAnnotation = el.querySelector('.katex-mathml annotation[encoding="application/x-tex"]');
-		if (katexAnnotation?.textContent) {
-			return katexAnnotation.textContent.trim();
-		}
-	}
-
 	// MathJax scripts
 	if (el.matches('script[type="math/tex"]') || el.matches('script[type="math/tex; mode=display"]')) {
 		return el.textContent?.trim() || null;
@@ -358,10 +343,9 @@ export const getBasicLatexFromElement = (el: Element): string | null => {
 		}
 	}
 
-	// For <math> elements, textContent gives clean Unicode (e.g. "f′", "a~")
-	// Only safe for <math> — other containers (mjx-container, .katex) have garbage textContent
-	if (el.tagName.toLowerCase() === 'math' && el.textContent?.trim()) {
-		return el.textContent.trim();
+	if (math === el && Array.from(el.children).every(child => child.matches('mi, mn, mo') && !child.firstElementChild)) {
+		const text = el.textContent?.trim();
+		if (text) return text;
 	}
 
 	// Fallback to alt text only
@@ -429,7 +413,7 @@ export const isBlockDisplay = (el: Element): boolean => {
 export const mathFastCheck = 'math, mjx-container, .MathJax, .katex, img.latex, [data-math], [data-latex], script[type^="math/"]';
 
 // Shared selector for math elements
-export const mathSelectors = [
+const mathElementSelectors = [
 	// WordPress LaTeX images
 	'img.latex[src*="latex.php"]',
 
@@ -460,12 +444,12 @@ export const mathSelectors = [
 
 	// Generic math elements and other formats
 	'math',
-	'[data-math]',
-	'[data-latex]',
 	'[data-tex]',
 	'script[type^="math/"]',
 	'annotation[encoding="application/x-tex"]'
 ].join(',');
+
+export const mathSelectors = `${mathElementSelectors},[data-math],[data-latex]`;
 
 // Precompiled regexes for named query parameters used by LaTeX rendering services.
 // latex/tex/eq/math = generic; chl = Google Charts
@@ -704,6 +688,23 @@ export const createMathRules = (
 		fastCheck: mathFastCheck,
 		transform: (el: Element, doc: Document): Element => {
 			if (!('classList' in el) || !('getAttribute' in el) || !('querySelector' in el)) {
+				return el;
+			}
+
+			const math = !el.matches(mathElementSelectors) && el.querySelector('math');
+			if (math) {
+				const source = el.getAttribute('data-latex') || el.getAttribute('data-math');
+				let child = el;
+				while (child !== math && child.children.length === 1) {
+					child = child.children[0];
+					if (child.matches('[data-latex], [data-math]')) break;
+				}
+				if (source && child === math && el.textContent?.trim() === math.textContent?.trim() &&
+					!math.matches('[data-latex], [data-math], [alttext]')) {
+					math.setAttribute('data-latex', source);
+				}
+				el.removeAttribute('data-math');
+				el.removeAttribute('data-latex');
 				return el;
 			}
 

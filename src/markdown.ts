@@ -938,12 +938,13 @@ export function createMarkdownContent(content: string, url: string) {
 	}
 
 	function extractLatex(element: GenericElement): string {
-		const annotation = element.querySelector('annotation[encoding="application/x-tex"]');
-		if (annotation?.textContent?.trim()) {
-			return annotation.textContent.trim();
+		const latex = element.getAttribute('data-latex');
+		const annotation = element.querySelector('annotation[encoding="application/x-tex"]')?.textContent?.trim();
+		if (annotation) {
+			if (latex && latex.trim().replace(/\s+/g, ' ') === annotation.replace(/\s+/g, ' ')) return latex.trim();
+			return annotation;
 		}
 
-		const latex = element.getAttribute('data-latex');
 		const alttext = element.getAttribute('alttext');
 		const hasMathML = hasMathMLChildren(element);
 		const hasComplexMathML = hasComplexMathMLChildren(element);
