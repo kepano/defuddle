@@ -72,7 +72,8 @@ export class MetadataExtractor {
 	// "-", "_") emitted by some CMSes when a field is empty. A leading hashtag
 	// alone is real text ("#TidyTuesday week 12").
 	private static isPlaceholderValue(s: string): boolean {
-		if (/[{}]/.test(s) || /^#[a-zA-Z_$][\w$]*(\.[\w$]+)+$/.test(s)) return true;
+		if (/\{\{[^{}]+\}\}|[$#]\{[^{}]+\}/.test(s)) return true;
+		if (/^#[\p{L}_$][\p{L}\p{N}_$.]*\}$/u.test(s) || /^#[a-zA-Z_$][\w$]*(\.[\w$]+)+$/.test(s)) return true;
 		if (!/[\p{L}\p{N}]/u.test(s)) return true;
 		return false;
 	}
