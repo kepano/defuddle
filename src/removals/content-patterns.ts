@@ -333,7 +333,7 @@ export function removeEyebrowLabel(mainContent: Element, debug: boolean, debugRe
 		current = current.parentElement;
 	}
 	const prev = current.previousElementSibling;
-	if (!prev) return;
+	if (!prev || prev.matches('table')) return;
 
 	const text = prev.textContent?.trim() || '';
 	const words = countWords(text);
