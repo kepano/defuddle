@@ -15,6 +15,12 @@ export function transferContent(source: Node, target: Node): void {
 	}
 }
 
+export function hasExtraFigureContent(figure: ParentNode, caption: Element | null): boolean {
+	if (figure.querySelector('section, table, h1, h2, h3, h4, h5, h6')) return true;
+	const text = figure.textContent?.trim();
+	return !!text && (!caption || !figure.contains(caption) || text !== caption.textContent?.trim());
+}
+
 /**
  * Read an element's inner HTML.
  */

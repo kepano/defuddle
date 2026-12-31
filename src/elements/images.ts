@@ -3,7 +3,7 @@
  */
 
 import { isElement, isTextNode } from '../utils';
-import { transferContent, parseHTML, serializeHTML, isDangerousUrl } from '../utils/dom';
+import { transferContent, parseHTML, serializeHTML, isDangerousUrl, hasExtraFigureContent } from '../utils/dom';
 import { BLOCK_LEVEL_ELEMENTS } from '../constants';
 
 // Pre-compile regular expressions
@@ -174,41 +174,27 @@ export const imageRules = [
 		element: 'span',
 		transform: (el: Element, doc: Document): Element => {
 			try {
-				const hasImage = containsImage(el);
-				if (!hasImage) {
-					return el;
-				}
-
-				// Skip spans that are content containers rather than image wrappers.
-				// A span with block-level children (p, h1-h6, div, etc.) is a content
-				// container that happens to contain images, not an image wrapper.
-				for (const child of el.children) {
-					if (BLOCK_LEVEL_ELEMENTS.has(child.tagName.toLowerCase())) {
-						return el;
-					}
-				}
-
 				const images = findMainImages(el);
-				if (images.length === 0) {
-					return el;
-				}
+				if (!images.length) return el;
 
-				const caption = findCaption(el);
+				const imageSet = new Set(images);
+				let caption: Element | undefined;
+				for (const child of el.childNodes) {
+					if (isTextNode(child) && child.textContent?.trim()) return el;
+					if (!isElement(child) || imageSet.has(child)) continue;
+					if (child.matches('a, span') && child.children.length === 1 &&
+						imageSet.has(child.children[0]) && !child.textContent?.trim()) continue;
+
+					if (caption || BLOCK_LEVEL_ELEMENTS.has(child.tagName.toLowerCase())) return el;
+					if (!child.matches('[class*="caption"], [class*="credit"], [class*="post-thumbnail-text"]')) return el;
+					if (el.closest('figure') || child.querySelector('img, picture, video, figure') || !hasMeaningfulCaption(child)) return el;
+					caption = child;
+				}
 
 				// Process the images (might return the img itself or handle picture/source)
 				const processedImages = images.map(image => keepImageLink(image, processImageElement(image, doc), el));
 
-				if (caption && hasMeaningfulCaption(caption)) {
-					const figure = createFigureWithCaption(processedImages, caption, doc);
-
-					// Remove the original caption element from its parent
-					// to prevent duplication, as the span itself might remain.
-					if (caption.parentNode) {
-						caption.parentNode.removeChild(caption);
-					}
-
-					return figure; // Replace the span (or its content) with the figure
-				}
+				if (caption) return createFigureWithCaption(processedImages, caption, doc);
 
 				// No meaningful caption: a single image replaces the span, several stay in it.
 				return processedImages.length === 1 ? processedImages[0] : el;
@@ -232,7 +218,7 @@ export const imageRules = [
 
 				const images = findMainImages(el);
 				const caption = findCaption(el);
-				if (images.length === 0 || !caption || !hasMeaningfulCaption(caption)) {
+				if (images.length === 0 || !caption || !hasMeaningfulCaption(caption) || hasExtraFigureContent(el, caption)) {
 					return el;
 				}
 
