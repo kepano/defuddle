@@ -1,6 +1,6 @@
 import TurndownService from 'turndown';
 import { isElement, isTextNode } from './utils';
-import { escapeHtml, serializeHTML, isDirectTableChild, isDangerousUrl, stripUnsafeElements } from './utils/dom';
+import { escapeHtml, serializeHTML, isDirectTableChild, isDangerousUrl, stripUnsafeElements, hasExtraFigureContent } from './utils/dom';
 import { fencedLines, transformOutsideCodeFences } from './utils/code-fences';
 import type { DefuddleResponse, DefuddleOptions } from './types';
 
@@ -492,6 +492,7 @@ export function createMarkdownContent(content: string, url: string) {
 			const figcaption = node.querySelector('figcaption');
 
 			if (images.length === 0) return content;
+			if (hasExtraFigureContent(node, figcaption)) return `\n\n${content}\n\n`;
 
 			// If the figure contains <p> elements outside of <figcaption>, it's a
 			// content wrapper (e.g. Medium's layout), not an image figure. Let
