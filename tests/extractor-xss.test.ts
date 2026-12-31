@@ -77,6 +77,27 @@ describe('Extractor output XSS sanitization (GHSA-jg4p-g6xj-4qmf)', () => {
 		expect(response.content).toContain('Body text');
 		assertNoExecutableAttributes(response.content);
 	});
+
+	test('strips handlers and dangerous URLs from Reddit link posts and gallery images', async () => {
+		const url = 'https://www.reddit.com/r/test/comments/xss123/poisoned/';
+		const html = `<html><body>
+			<h1>Poisoned</h1>
+			<shreddit-post author="poster" post-type="link" content-href='https://example.com/?x=" onclick="alert(1)'>
+				<div slot="text-body"><p>Body text.</p></div>
+				<gallery-carousel>
+					<figure><img src="https://i.redd.it/a.jpg" onerror="alert(1)"></figure>
+					<figure><img src="javascript:alert(1)" alt="bad"></figure>
+				</gallery-carousel>
+			</shreddit-post>
+		</body></html>`;
+		const response = await Defuddle(parseLinkedomHTML(html, url), url, {
+			includeReplies: false,
+			fetch: async () => new Response('', { status: 404 }),
+		});
+
+		expect(response.extractorType).toBe('reddit');
+		assertNoExecutableAttributes(response.content);
+	});
 });
 
 // ConversationExtractor.createContentHtml builds its markup from template
