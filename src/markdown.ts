@@ -285,7 +285,7 @@ export function createMarkdownContent(content: string, url: string) {
 			if (!isGenericElement(node)) return content;
 			
 			// Check if it's an equation table (ArXiv, Wikipedia)
-			if (node.classList?.contains('ltx_equation') || node.classList?.contains('ltx_eqn_table') || node.classList?.contains('numblk')) {
+			if ((node.classList?.contains('ltx_equation') || node.classList?.contains('ltx_eqn_table') || node.classList?.contains('numblk')) && !node.querySelector('img, svg')) {
 				return handleNestedEquations(node);
 			}
 
