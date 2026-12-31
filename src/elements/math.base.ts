@@ -658,6 +658,46 @@ export function wrapRawLatexDelimiters(element: Element, doc: Document): void {
 
 export type LatexToMathML = (latex: string, isBlock: boolean, doc: Document) => Element | null;
 
+const createMathRoot = (latex: string | null, isBlock: boolean, doc: Document): Element => {
+	const math = doc.createElement('math');
+	math.setAttribute('xmlns', 'http://www.w3.org/1998/Math/MathML');
+	math.setAttribute('display', isBlock ? 'block' : 'inline');
+	math.setAttribute('data-latex', latex || '');
+	return math;
+};
+
+const mathNamespaces = new WeakMap<Document, string>();
+const simpleMathTags = new Set([
+	...MJX_TOKEN_TAGS, 'mrow', 'mfrac', 'msqrt', 'mroot',
+	'msub', 'msup', 'msubsup', 'mover', 'munder', 'munderover', 'mstyle', 'mphantom',
+	'mpadded', 'semantics', 'annotation'
+]);
+
+const hasSimpleMathContent = (el: Element, depth = 0): boolean => {
+	if (depth > 64) return false;
+	for (const attr of Array.from(el.attributes)) {
+		if (/[&\r\0]/.test(attr.value)) return false;
+	}
+	for (let child = el.firstChild; child; child = child.nextSibling) {
+		if (isTextNode(child)) {
+			if (/[\r\0]/.test(child.data)) return false;
+		} else if (!isElement(child) || child.namespaceURI !== el.namespaceURI ||
+			MJX_TOKEN_TAGS.has(el.localName) || !simpleMathTags.has(child.localName) ||
+			!hasSimpleMathContent(child, depth + 1)) return false;
+	}
+	return true;
+};
+
+const canCloneMath = (el: Element, doc: Document): boolean => {
+	if (el.localName !== 'math') return false;
+	let ns = mathNamespaces.get(doc);
+	if (!ns) {
+		ns = parseHTML(doc, '<math></math>').firstElementChild?.namespaceURI || '';
+		mathNamespaces.set(doc, ns);
+	}
+	return !!ns && el.namespaceURI === ns && hasSimpleMathContent(el);
+};
+
 export const createMathElement = (
 	mathData: MathData | null,
 	latex: string | null,
@@ -665,11 +705,7 @@ export const createMathElement = (
 	doc: Document,
 	latexToMathML?: LatexToMathML
 ): Element => {
-	const cleanMathEl = doc.createElement('math');
-
-	cleanMathEl.setAttribute('xmlns', 'http://www.w3.org/1998/Math/MathML');
-	cleanMathEl.setAttribute('display', isBlock ? 'block' : 'inline');
-	cleanMathEl.setAttribute('data-latex', latex || '');
+	const cleanMathEl = createMathRoot(latex, isBlock, doc);
 
 	// First try to use existing MathML content
 	if (mathData?.mathml) {
@@ -707,12 +743,18 @@ export const createMathRules = (
 				return el;
 			}
 
-			const mathData = getMathMLFromElement(el);
 			const latex = getLatex(el);
 			const isBlock = isBlockDisplay(el);
 			// Create nodes in the element's own document; the pipeline passes the
 			// original document while standardizing a clone.
-			const cleanMathEl = createMathElement(mathData, latex, isBlock, el.ownerDocument || doc, latexToMathML);
+			const owner = el.ownerDocument || doc;
+			let cleanMathEl: Element;
+			if (canCloneMath(el, owner)) {
+				cleanMathEl = createMathRoot(latex, isBlock, owner);
+				transferContent(el.cloneNode(true), cleanMathEl);
+			} else {
+				cleanMathEl = createMathElement(getMathMLFromElement(el), latex, isBlock, owner, latexToMathML);
+			}
 
 			// Clean up any associated math scripts after we've extracted their content.
 			// Skip when el itself is a math script — it will be replaced by the
