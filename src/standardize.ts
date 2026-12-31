@@ -497,6 +497,7 @@ function stripUnwantedAttributes(element: Element, debug: boolean, extractorOutp
 
 			// Special cases for preserving specific attributes
 			if (
+				(attrName === 'encoding' && tag === 'annotation' && el.closest('math')) ||
 				// Preserve footnote IDs
 				(attrName === 'id' && (
 					attrValue.startsWith('fnref:') || // Footnote reference
@@ -1181,7 +1182,7 @@ function removeEmptyLines(element: Element, doc: Document, keepSpaceBeforeHighPu
 		// Skip if inside pre or code
 		if (isElement(node)) {
 			const tag = (node as Element).tagName.toLowerCase();
-			if (tag === 'pre' || tag === 'code') {
+			if (tag === 'pre' || tag === 'code' || (tag === 'annotation' && node.getAttribute('encoding') === 'application/x-tex')) {
 				return;
 			}
 		}
