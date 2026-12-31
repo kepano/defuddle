@@ -1418,6 +1418,22 @@ function standardizeElements(element: Element, doc: Document, subProfile?: Recor
 		return Array.from(mathEl.childNodes).some(isPresentationalNode);
 	};
 	equationTables.forEach(table => {
+		const drawing = Array.from(table.querySelectorAll('img, svg')).find(el => !el.closest('math, .ltx_eqn_eqno'));
+		if (drawing) {
+			const isDrawingLayout = (node: Node): boolean => {
+				if (node === drawing) return true;
+				if (isTextNode(node)) return !node.textContent?.trim();
+				if (!isElement(node)) return false;
+				if (node.matches('td.ltx_eqn_eqno')) return true;
+				return node.matches('tbody, tr, td, span') && Array.from(node.childNodes).every(isDrawingLayout);
+			};
+			if (table.querySelectorAll('tr').length === 1 && Array.from(table.childNodes).every(isDrawingLayout)) {
+				table.replaceWith(drawing);
+				processedCount++;
+			}
+			return;
+		}
+
 		const mathElements = table.querySelectorAll('math');
 		if (mathElements.length === 0) return;
 
