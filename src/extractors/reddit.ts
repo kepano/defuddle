@@ -1,6 +1,6 @@
 import { BaseExtractor, ExtractorOptions } from './_base';
 import { ExtractorResult } from '../types/extractors';
-import { parseHTML, serializeHTML } from '../utils/dom';
+import { escapeHtml, parseHTML, serializeHTML } from '../utils/dom';
 import { buildCommentTree, buildContentHtml, type CommentData } from '../utils/comments';
 
 interface FeedEntry {
@@ -296,7 +296,7 @@ export class RedditExtractor extends BaseExtractor {
 		// comments), parseAsync() falls through to extractAsync(), which tries
 		// old.reddit.com and then the Atom feed.
 
-		return this.buildResult(postContent, comments, { title: postTitle, author: postAuthor, subreddit }, description);
+		return this.buildResult(this.getPostLink() + postContent, comments, { title: postTitle, author: postAuthor, subreddit }, description);
 	}
 
 	/**
@@ -346,9 +346,37 @@ export class RedditExtractor extends BaseExtractor {
 		return this.buildResult(postBody, comments, { title: postTitle, author: postAuthor, subreddit });
 	}
 
+	private getPostLink(): string {
+		if (this.shredditPost?.getAttribute('post-type') !== 'link') return '';
+		const href = this.shredditPost.getAttribute('content-href')?.trim();
+		if (!href) return '';
+
+		let url: URL;
+		try {
+			url = new URL(href, this.url);
+		} catch {
+			return '';
+		}
+		if (url.protocol !== 'https:' && url.protocol !== 'http:') return '';
+		for (const link of this.shredditPost.querySelectorAll('[slot="text-body"] a[href]')) {
+			const target = link.getAttribute('href')?.trim();
+			if (target === href || target === url.href) return '';
+		}
+
+		const escaped = escapeHtml(url.href);
+		return `<p><a href="${escaped}">${escaped}</a></p>`;
+	}
+
 	private getPostContent(): string {
 		const textBodyEl = this.shredditPost?.querySelector('[slot="text-body"]');
 		const textBody = textBodyEl ? serializeHTML(textBodyEl) : '';
+		const gallery = this.shredditPost?.querySelectorAll('gallery-carousel figure img');
+		if (gallery?.length) {
+			return textBody + Array.from(gallery)
+				.filter(image => !textBodyEl?.contains(image))
+				.map(image => image.outerHTML).join('');
+		}
+
 		const mediaBody = this.shredditPost?.querySelector('#post-image')?.outerHTML || '';
 		
 		return textBody + mediaBody;
