@@ -1150,3 +1150,42 @@ describe('YouTube inline JSON', () => {
 		expect((extractor as any).parseInlineJson('ytInitialPlayerResponse')).toEqual(data);
 	});
 });
+
+describe('YouTube transcript sentence continuation across timing breaks', () => {
+	test('finishes an unfinished sentence across a timing break within the merge window', () => {
+		const extractor = createExtractor('<html><body></body></html>');
+		const groups = (extractor as any).groupTranscriptSegments([
+			{ start: 0, text: 'This sentence starts early and keeps' },
+			{ start: 26, text: 'running across the timing break.' },
+			{ start: 28, text: 'Next sentence stays in the following group.' },
+		], []);
+
+		expect(groups).toHaveLength(2);
+		expect(groups[0].text).toBe('This sentence starts early and keeps running across the timing break.');
+		expect(groups[1].text).toBe('Next sentence stays in the following group.');
+	});
+
+	test('does not merge across a chapter boundary', () => {
+		const extractor = createExtractor('<html><body></body></html>');
+		const groups = (extractor as any).groupTranscriptSegments([
+			{ start: 0, text: 'Intro thought without punctuation' },
+			{ start: 26, text: 'Chapter two starts here.' },
+		], [{ title: 'Chapter 2', start: 20 }]);
+
+		expect(groups).toHaveLength(2);
+		expect(groups[0].text).toBe('Intro thought without punctuation');
+		expect(groups[1].text).toBe('Chapter two starts here.');
+	});
+
+	test('keeps timing breaks at explicit speaker markers', () => {
+		const extractor = createExtractor('<html><body></body></html>');
+		const groups = (extractor as any).groupTranscriptSegments([
+			{ start: 0, text: '>> First speaker trails off' },
+			{ start: 26, text: '>> Second speaker cuts in.' },
+		], []);
+
+		expect(groups).toHaveLength(2);
+		expect(groups[0].text).toBe('First speaker trails off');
+		expect(groups[1].text).toBe('Second speaker cuts in.');
+	});
+});

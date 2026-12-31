@@ -2,11 +2,13 @@ import { BaseExtractor } from './_base';
 import { ExtractorResult } from '../types/extractors';
 import { escapeHtml } from '../utils/dom';
 import { countWords, CJK_CHAR_RANGES } from '../utils';
-import { buildTranscript } from '../utils/transcript';
+import { buildTranscript, type TranscriptChapter, type TranscriptSegment } from '../utils/transcript';
 
 const CJK_SENTENCE_PUNCT = '\u3002\uFF01\uFF1F';  // 。！？
 const CJK_CLOSE_QUOTES = '\u300D\u300F\uFF09';    // 」』）
-const SENTENCE_END = new RegExp(`[.!?${CJK_SENTENCE_PUNCT}]["'\\u2019\\u201D)${CJK_CLOSE_QUOTES}]*\\s*$`);
+const SENTENCE_PUNCT = `[.!?${CJK_SENTENCE_PUNCT}]["'\\u2019\\u201D)${CJK_CLOSE_QUOTES}]*`;
+const SENTENCE_END = new RegExp(`${SENTENCE_PUNCT}\\s*$`);
+const FIRST_SENTENCE = new RegExp(`^[\\s\\S]*?${SENTENCE_PUNCT}(?=\\s|$|[${CJK_CHAR_RANGES}])`);
 const QUESTION_END = new RegExp(`[?\\uFF1F]["'\\u2019\\u201D)${CJK_CLOSE_QUOTES}]*\\s*$`);
 const SPEAKER_MARKER = /^(>>|-\s)/;
 const SPEAKER_STRIP = /^(>>\s*|-\s+)/;
@@ -374,7 +376,7 @@ export class YoutubeExtractor extends BaseExtractor {
 		if (segments.length === 0) return undefined;
 
 		const effectiveChapters = chapters.length > 0 ? chapters : domChapters;
-		const groups = this.groupTranscriptSegments(segments);
+		const groups = this.groupTranscriptSegments(segments, effectiveChapters);
 		const { html, text } = buildTranscript('youtube', groups, effectiveChapters);
 
 		return {
@@ -1037,7 +1039,7 @@ export class YoutubeExtractor extends BaseExtractor {
 
 		if (segments.length === 0) return undefined;
 
-		const groups = this.groupTranscriptSegments(segments);
+		const groups = this.groupTranscriptSegments(segments, chapters);
 		const { html, text } = buildTranscript('youtube', groups, chapters);
 
 		return { html, text, languageCode };
@@ -1073,13 +1075,29 @@ export class YoutubeExtractor extends BaseExtractor {
 	 * If speaker markers (>> or -) are present, groups by speaker turn.
 	 * Otherwise, groups by sentence boundaries.
 	 */
-	private groupTranscriptSegments(segments: { start: number; text: string }[]): { start: number; text: string; speakerChange: boolean; speaker?: number }[] {
+	private groupTranscriptSegments(segments: { start: number; text: string }[], chapters: TranscriptChapter[] = []): TranscriptSegment[] {
 		if (segments.length === 0) return [];
 
-		const hasSpeakerMarkers = segments.some(s => SPEAKER_MARKER.test(s.text));
-		return hasSpeakerMarkers
+		const speakerStarts = new Set(segments.filter(s => SPEAKER_MARKER.test(s.text)).map(s => s.start));
+		const groups = speakerStarts.size
 			? this.groupBySpeaker(segments)
 			: this.groupBySentence(segments);
+
+		const result: TranscriptSegment[] = [];
+		for (const group of groups) {
+			const previous = result[result.length - 1];
+			if (previous && !group.speakerChange && !speakerStarts.has(group.start) && !SENTENCE_END.test(previous.text)
+				&& group.start - previous.start <= TURN_MERGE_MAX_SPAN_SECONDS) {
+				const sentence = group.text.match(FIRST_SENTENCE)?.[0];
+				if (sentence && !chapters.some(ch => ch.start > previous.start && ch.start <= group.start)) {
+					previous.text += ' ' + sentence;
+					group.text = group.text.slice(sentence.length).trimStart();
+					if (!group.text) continue;
+				}
+			}
+			result.push(group);
+		}
+		return result;
 	}
 
 	/**
