@@ -372,6 +372,9 @@ class FootnoteHandler {
 		element.querySelectorAll('a[href*="#"]').forEach((a: any) => {
 			const fragment = getHrefFragment(a);
 			if (!fragment) return;
+			// Word back-links, from _ftn1 to _ftnref1, point at body paragraphs, which are not definitions
+			const name = (a.getAttribute('name') || a.id || '').toLowerCase();
+			if (/^_(?:ftn|edn)ref\d/.test(fragment) && name === fragment.replace('ref', '')) return;
 			const text = a.textContent?.trim() || '';
 			if (!FOOTNOTE_MARKER_RE.test(text)) return;
 			if (!candidateRefs.has(fragment)) candidateRefs.set(fragment, []);
