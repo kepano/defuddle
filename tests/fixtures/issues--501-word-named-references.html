@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>Word footnotes with named references</title>
+</head>
+<body>
+  <!--
+    Word HTML export where references and notes link to each other by name,
+    and one wrapper holds both the body and the notes.
+  -->
+  <article>
+    <h1>Word footnotes with named references</h1>
+    <div>
+      <p>The town library opened a reading room beside the river, and visitors came from every district. <a name="_ftnref1" href="#_ftn1">[1]</a> It stayed open through the winter.</p>
+      <p>Volunteers kept a list of the books that were borrowed most often, and they repaired the worn ones. <a name="_ftnref2" href="#_ftn2">[2]</a></p>
+      <p>A second room was added later, with space for maps, newspapers and a long table. <a name="_ftnref3" href="#_ftn3">[3]</a></p>
+      <div>
+        <hr/>
+        <div>
+          <p><a name="_ftn1" href="#_ftnref1">[1]</a>&nbsp;Annual report, page 4.</p>
+        </div>
+        <div>
+          <p><a name="_ftn2" href="#_ftnref2">[2]</a>&nbsp;Lending register, first volume.</p>
+          <p>The second volume is missing.</p>
+        </div>
+        <div>
+          <p><a name="_ftn3" href="#_ftnref3">[3]</a>&nbsp;Building plans, sheet 12.</p>
+        </div>
+      </div>
+    </div>
+  </article>
+</body>
+</html>
