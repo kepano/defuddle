@@ -1,0 +1,22 @@
+<!-- {"url":"https://example.com/state-pattern"} -->
+<!doctype html>
+<html lang="en">
+<head><title>State</title></head>
+<body id="top">
+<div class="page sidebar">
+<div class="content">
+<nav class="top"><a href="/previous.html">Previous</a> <a href="/contents.html">Contents</a> <a href="/next.html">Next</a></nav>
+<h1>State</h1>
+<p>Confession time: this chapter packs far too much into one page. It is ostensibly about the State design pattern, but it also covers finite state machines, hierarchical state machines and pushdown automata.</p>
+<p>The code samples here leave out a few details that you will have to fill in on your own, but they should still be clear enough to get the big picture.</p>
+<h2>We Have All Been There</h2>
+<p>We are working on a little side-scrolling platformer. Our job is to implement the heroine that is the player avatar in the game world, so she has to respond to user input.</p>
+<pre><code>void update() {
+  if (input == PRESS_B) jump();
+}</code></pre>
+<p>Push the B button and she should jump. Simple enough, until we add ducking and dashing.</p>
+<footer><a href="/">Home</a></footer>
+</div>
+</div>
+</body>
+</html>

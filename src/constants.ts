@@ -289,11 +289,13 @@ export const EXACT_SELECTORS = [
 	// link lists
 	'[data-container*="most-viewed" i]',
 
-	// sidebar
-	'.sidebar',
-	'.Sidebar',
-	'#sidebar',
-	'#Sidebar',
+	// sidebar — keep page wrappers that happen to carry a sidebar class
+	// (e.g. <div class="page sidebar"> around the article) by sparing
+	// containers that hold multi-paragraph prose
+	'.sidebar:not(:has(p + p))',
+	'.Sidebar:not(:has(p + p))',
+	'#sidebar:not(:has(p + p))',
+	'#Sidebar:not(:has(p + p))',
 	'#side-bar',
 	'#secondary',
 	'#sitesub',
